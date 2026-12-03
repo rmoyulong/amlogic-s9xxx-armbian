@@ -35,10 +35,11 @@ jobs:
       - name: 下载并解压内核头文件
         run: |
           set -e
+          mkdir -p $GITHUB_WORKSPACE/header-${KVER}-ophub
           curl -fL -o /tmp/k.tar.gz \
             "https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/${KREL}/${KVER}.tar.gz"
           tar -xzf /tmp/k.tar.gz -C /tmp
-          tar -xzf "/tmp/${KVER}/header-${KVER}-ophub.tar.gz" -C "$GITHUB_WORKSPACE"
+          tar -xzf "/tmp/${KVER}/header-${KVER}-ophub.tar.gz" -C "$GITHUB_WORKSPACE/header-${KVER}-ophub"
           test -f "$GITHUB_WORKSPACE/header-${KVER}-ophub/Makefile"
           echo "KSRC=$GITHUB_WORKSPACE/header-${KVER}-ophub" >> "$GITHUB_ENV"
 
