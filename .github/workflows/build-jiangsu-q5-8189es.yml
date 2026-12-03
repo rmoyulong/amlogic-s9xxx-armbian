@@ -2,9 +2,7 @@ name: 构建江苏Q5 RTL8189ES 6.18.66 驱动
 
 env:
   KERNEL_VERSION: 6.18.66
-  DRIVER_REPO: https://github.com/jwrdegoede/rtl8189ES_linux.git
-  # 如果 jwrdegoede 源太旧，建议换成社区维护版，例如：
-  # DRIVER_REPO: https://github.com/CGarces/rtl8189ES_linux.git
+  DRIVER_REPO: https://github.com/CGarces/rtl8189ES_linux.git
 
 jobs:
   build:
@@ -31,16 +29,12 @@ jobs:
       - name: Download Kernel Headers
         run: |
           echo "Downloading kernel headers for ${{ env.KERNEL_VERSION }}"
-          # 这里假设你使用 Ophub 发布的标准头文件包，地址需根据实际发布源调整
-          # 如果 Ophub 没有直接提供 .deb 或 tar.gz，可能需要从 Armbian 或其他源获取
-          # 以下是一个示例链接，请替换为你实际使用的 6.18.66 头文件下载地址
           HEADER_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/header-${{ env.KERNEL_VERSION }}-ophub.tar.gz"
           
           wget -q "$HEADER_URL" -O kernel-headers.tar.gz
           mkdir -p kernel-headers
           tar -xzf kernel-headers.tar.gz -C kernel-headers
           
-          # 验证解压后的目录结构，通常需要在里面找到 Makefile
           ls -R kernel-headers | head -20
 
       - name: Clone Driver Source
@@ -55,11 +49,9 @@ jobs:
           cd driver-src
           if [ -f "../020-kernel-6.18-compat.patch" ]; then
             echo "Applying patch 020-kernel-6.18-compat.patch..."
-            # --fuzz=3 允许一定的上下文偏移，提高补丁成功率
             patch -p1 --fuzz=3 < ../020-kernel-6.18-compat.patch
             echo "Patch applied successfully."
             
-            # 验证关键函数是否已修改
             echo "Checking cfg80211_rtw_add_key signature..."
             grep -A 2 "cfg80211_rtw_add_key" os_dep/linux/ioctl_cfg80211.c | head -5
           else
@@ -73,10 +65,8 @@ jobs:
           
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
-          # 指向解压后的内核头文件目录
           export KSRC=$(pwd)/../kernel-headers
           
-          # 确认 KSRC 下有 Makefile
           if [ ! -f "$KSRC/Makefile" ]; then
             echo "Error: Makefile not found in $KSRC"
             ls -R $KSRC | head -20
@@ -84,7 +74,6 @@ jobs:
           fi
 
           echo "Starting compilation..."
-          # 关键：必须传入 CONFIG_RTL8189ES=m，否则 modules.order 为空
           make -j$(nproc) \
             ARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
@@ -103,7 +92,7 @@ jobs:
           path: driver-src/*.ko
           retention-days: 7
 
-      - name: Check Module Info (Optional)
+      - name: Check Module Info
         run: |
           cd driver-src
           if [ -f "8189es.ko" ]; then
@@ -119,21 +108,24 @@ jobs:
             exit 1
           fi
 
-		  
-      # 【步骤 7】发布到 Release (可选)
       - name: Release to GitHub
         uses: softprops/action-gh-release@v2
         if: github.event_name == 'workflow_dispatch'
+        permissions:
+          contents: write
         with:
-          tag_name: v6.18.66-rtl8189es 江苏Q5
+          tag_name: v6.18.66-rtl8189es
+          name: RTL8189ES 6.18.66 Driver for Q5
           files: driver-src/*.ko
           body: |
             ## RTL8189ES WiFi Driver for Amlogic S9xxx
+            - Kernel Version: 6.18.66-ophub (stable)
+            - Platform: Amlogic Q5 / Q7
+            - Architecture: ARM64 (aarch64)
             
-            - &zwnj;**Kernel Version**&zwnj;: 6.18.66-ophub (stable)
-            - &zwnj;**Platform**&zwnj;: Amlogic (Q5/Q7/etc.)
-            - &zwnj;**Architecture**&zwnj;: ARM64 (aarch64)
-            # 在 Q5 上执行
+            ### 安装命令（在盒子上执行）
+            ```bash
             sudo cp 8189es.ko /lib/modules/$(uname -r)/kernel/drivers/net/wireless/
             sudo depmod -a
             sudo modprobe 8189es
+            ```
