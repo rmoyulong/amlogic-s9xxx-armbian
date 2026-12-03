@@ -1,183 +1,93 @@
-name: 构建江苏Q5 RTL8189ES 6.18.66 驱动
+name: Build 8189es (Amlogic S9xxx / 江苏Q5, kernel 6.18.66)
 
 on:
   workflow_dispatch:
   push:
-    branches: [ master, main ]
+    branches:
+      - main
     paths:
       - '.github/workflows/build-jiangsu-q5-8189es.yml'
-
-env:
-  KERNEL_VERSION: 6.18.66
-  DRIVER_REPO: https://github.com/jwrdegoede/rtl8189ES_linux.git
-  RUN_NOW: false
+      - '020-kernel-6.18-compat.patch'
 
 permissions:
   contents: write
 
+env:
+  KVER: 6.18.66
+  KREL: kernel_stable
+  DRIVER_REPO: https://github.com/Benetti-Engineering/rtl8189ES_linux.git
+  DRIVER_SHA: 81e7b8939cf2b4ba0a80da6786055ba0dc740362
+
 jobs:
   build:
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout Repository
+      - name: 检出仓库（取仓库根目录的补丁文件）
         uses: actions/checkout@v4
 
-      - name: Install Dependencies
+      - name: 安装 aarch64 交叉编译工具链
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            bc \
-            bison \
-            flex \
-            libssl-dev \
-            libelf-dev \
-            gcc-aarch64-linux-gnu \
-            patch \
-            wget \
-            git dos2unix
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            make bc bison flex libssl-dev ca-certificates curl
 
-      - name: Download and Extract Kernel Headers
+      - name: 下载并解压内核头文件
         run: |
-          echo "Downloading kernel headers for ${{ env.KERNEL_VERSION }}"
-          
-          mkdir -p header-${{ env.KERNEL_VERSION }}-ophub
-          KERNEL_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${{ env.KERNEL_VERSION }}.tar.gz"
-          
-          wget -q "$KERNEL_URL" -O ${{ env.KERNEL_VERSION }}.tar.gz
-          tar -xzf ${{ env.KERNEL_VERSION }}.tar.gz
+          set -e
+          curl -fL -o /tmp/k.tar.gz \
+            "https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/${KREL}/${KVER}.tar.gz"
+          tar -xzf /tmp/k.tar.gz -C /tmp
+          tar -xzf "/tmp/${KVER}/header-${KVER}-ophub.tar.gz" -C "$GITHUB_WORKSPACE"
+          test -f "$GITHUB_WORKSPACE/header-${KVER}-ophub/Makefile"
+          echo "KSRC=$GITHUB_WORKSPACE/header-${KVER}-ophub" >> "$GITHUB_ENV"
 
-          # 从解压后的内核包里提取独立头文件包
-          tar -xzf ${{ env.KERNEL_VERSION }}/header-${{ env.KERNEL_VERSION }}-ophub.tar.gz -C header-${{ env.KERNEL_VERSION }}-ophub
-          
-          export KSRC_DIR=$(pwd)/header-${{ env.KERNEL_VERSION }}-ophub
-          echo "Kernel headers found at: $KSRC_DIR"
-          echo "KSRC=$KSRC_DIR" >> $GITHUB_ENV
-          
-          # 核心校验：必须存在内核构建所需的 Makefile
-          if [ ! -f "$KSRC_DIR/Makefile" ]; then
-            echo "Error: Makefile not found in $KSRC_DIR"
-            ls -R $KSRC_DIR | head -30
-            exit 1
-          fi
-
-      # 【关键修复1】先克隆驱动源码，再打补丁，最后才构建，顺序完全正确
-      - name: Clone Driver Source
+      - name: 用本机 gcc 重建内核主机工具（避开 aarch64 预编译工具与 QEMU）
         run: |
-          git clone ${{ env.DRIVER_REPO }} driver-src
+          set -e
+          cd "$KSRC"
+          find scripts -type f \( -name '*.o' -o -name '.*.cmd' -o -name '*.d' \) -delete
+          find scripts -type f -perm -u+x | while read -r f; do
+            if head -c4 "$f" | grep -q ELF; then rm -f "$f"; fi
+          done
+          gcc -O2 -I scripts/include -o scripts/basic/fixdep scripts/basic/fixdep.c
+          ( cd scripts/mod && gcc -O2 -I ../include -I . -o modpost \
+              modpost.c file2alias.c sumversion.c symsearch.c )
+          test -x scripts/basic/fixdep
+          test -x scripts/mod/modpost
+
+      - name: 拉取驱动源码并打补丁
+        run: |
+          set -e
+          git clone "$DRIVER_REPO" driver-src
           cd driver-src
-          #echo "Current driver commit:"
-          #git log --oneline -1
-          git checkout 36d917d5069f25f4c36b8b4d8b17b5d02e9116e9
+          git checkout "$DRIVER_SHA"
+          echo "--- 先试打，确认补丁能干净应用 ---"
+          patch -p1 --dry-run < "$GITHUB_WORKSPACE/020-kernel-6.18-compat.patch"
+          echo "--- 正式打补丁 ---"
+          patch -p1 < "$GITHUB_WORKSPACE/020-kernel-6.18-compat.patch"
 
-      - name: Apply Kernel 6.18 Compatibility Fixes (Direct Sed)
-        if: env.RUN_NOW == true
+      - name: 编译 8189es.ko
         run: |
+          set -e
           cd driver-src
-          
-          FILE="os_dep/linux/ioctl_cfg80211.c"
-          
-          echo "Applying direct fixes for Kernel 6.18.66 compatibility..."
-          
-          # 1. 修复 cfg80211_rtw_add_key 签名
-          # 将 struct net_device *dev 替换为 struct wireless_dev *wdev，并添加 dev = wdev->netdev;
-          sed -i 's/cfg80211_rtw_add_key(struct wiphy \*wiphy,$/cfg80211_rtw_add_key(struct wiphy *wiphy,/' $FILE
-          sed -i 's/struct net_device \*dev, int key_index, u8 pairwise, const u8 \*mac_addr,$/struct wireless_dev *wdev, int key_index, u8 pairwise, const u8 *mac_addr,/' $FILE
-          
-          # 注意：由于 sed 处理多行插入较复杂，对于复杂的函数签名变更，建议使用更稳健的 python 脚本或直接在源码中修改后提交。
-          # 但为了简化 CI，我们这里采用一个更简单的策略：
-          # 如果源码已经是较新版本（如 CGarces 源），可能只需要少量修改。
-          
-          # 【更推荐的做法】：如果 sed 太复杂，请直接下载已经打好补丁的源码分支，或者使用 git apply 一个经过验证的二进制安全补丁。
-          
-          # 鉴于 sed 处理 C 代码多行逻辑极易出错，这里提供一个替代方案：
-          # 检查是否可以使用 git checkout 一个已知兼容的 commit
-          echo "Checking out a known compatible commit if available..."
-          # 如果 CGarces 仓库有针对 6.18 的分支，可以直接切换：
-          # git checkout kernel-6.18-fixes 
-          
-          # 如果必须手动修补，请确保你的 020-kernel-6.18-compat.patch 是在 Linux 环境下用 diff -u 生成的。
-          # 这里我们尝试最后一次应用补丁，但先清理所有可能的隐藏字符
-          if [ -f "../020-kernel-6.18-compat.patch" ]; then
-             # 使用 tr 删除所有 \r，并确保文件以 LF 结尾
-             tr -d '\r' < ../020-kernel-6.18-compat.patch > /tmp/clean.patch
-             
-             # 尝试应用，如果失败则输出详细调试信息
-             if ! patch -p1 --dry-run < /tmp/clean.patch; then
-                echo "Dry run failed. Showing patch content around line 16:"
-                sed -n '10,25p' /tmp/clean.patch
-                exit 1
-             fi
-             
-             patch -p1 < /tmp/clean.patch
-             echo "Patch applied successfully via clean method."
-          else
-             echo "No patch file found."
-             exit 1
-          fi
+          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            CONFIG_RTL8189ES=m -C "$KSRC" M="$PWD" modules
+          test -f 8189es.ko
+          aarch64-linux-gnu-readelf -h 8189es.ko | grep -E 'Class|Machine'
+          strings 8189es.ko | grep vermagic
+          ls -l 8189es.ko
 
-
-      # 【关键修复2】只保留一次构建步骤，此时 driver-src 已存在、补丁已打、内核头文件已就绪
-      - name: Build Driver Module
-        run: |
-          cd driver-src
-          
-          export ARCH=arm64
-          export CROSS_COMPILE=aarch64-linux-gnu-
-          export KSRC="$KSRC"
-          
-          echo "Starting compilation with KSRC: $KSRC"
-          
-          make -j$(nproc) \
-            ARCH=arm64 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CONFIG_RTL8189ES=m \
-            -C "$KSRC" \
-            M="$PWD" \
-            modules
-
-          echo "Build finished, searching for .ko files..."
-          find . -name "*.ko" -ls
-
-      - name: Upload Artifact
+      - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: rtl8189es-ko-${{ env.KERNEL_VERSION }}
-          path: driver-src/*.ko
-          retention-days: 7
+          name: 8189es-ko-${{ env.KVER }}
+          path: driver-src/8189es.ko
+          if-no-files-found: error
 
-      - name: Check Module Info
-        run: |
-          cd driver-src
-          if [ -f "8189es.ko" ]; then
-            echo "=== Module Info ==="
-            file 8189es.ko
-          elif [ -f "rtl8189es.ko" ]; then
-             mv rtl8189es.ko 8189es.ko
-             echo "Renamed rtl8189es.ko to 8189es.ko"
-             file 8189es.ko
-          else
-            echo "Error: No .ko file generated!"
-            exit 1
-          fi
-
-      - name: Release to GitHub
+      - name: 发布 Release
         uses: softprops/action-gh-release@v2
-        if: github.event_name == 'workflow_dispatch'
         with:
-          tag_name: v6.18.66-rtl8189es-q5
-          name: RTL8189ES Driver for Q5 (Kernel 6.18.66)
-          files: driver-src/*.ko
-          body: |
-            ## RTL8189ES WiFi Driver for Amlogic S9xxx
-            - Kernel Version: 6.18.66-ophub (stable)
-            - Platform: Amlogic Q5 / Q7
-            - Architecture: ARM64 (aarch64)
-            
-            ### 安装方法
-            在盒子上执行以下命令：
-            ```bash
-            sudo cp 8189es.ko /lib/modules/$(uname -r)/kernel/drivers/net/wireless/
-            sudo depmod -a
-            sudo modprobe 8189es
-            ```
+          tag_name: 8189es-${{ env.KVER }}-${{ github.run_number }}
+          name: 8189es for kernel ${{ env.KVER }}
+          files: driver-src/8189es.ko
