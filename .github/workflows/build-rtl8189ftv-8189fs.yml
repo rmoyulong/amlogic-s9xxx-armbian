@@ -97,7 +97,6 @@ jobs:
           if-no-files-found: error
 
       - name: 发布 Release
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: 8189fs-${{ env.KVER }}-${{ github.run_number }}
