@@ -2,9 +2,10 @@ name: 构建江苏Q5 rtl8189es 驱动 - 内核6.18.y
 
 on:
   workflow_dispatch: # 允许在 GitHub 页面上手动触发
-  paths:
-    - '.github/workflows/build-jiangsu-q5-8189es.yml'
-
+  push:
+    branches: [ master, main ]
+    paths:
+      - '.github/workflows/build-jiangsu-q5-8189es.yml' 
 jobs:
   build-driver:
     runs-on: ubuntu-latest
