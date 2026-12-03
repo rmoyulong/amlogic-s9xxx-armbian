@@ -37,18 +37,57 @@ jobs:
             wget \
             git
 
-      - name: Download Kernel Headers
+      - name: Download Kernel Headers (.deb)
         run: |
           echo "Downloading kernel headers for ${{ env.KERNEL_VERSION }}"
-          # 请确保这个链接是有效的，如果失效请替换为正确的 Ophub/Armbian 头文件地址
-          HEADER_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/header-${{ env.KERNEL_VERSION }}-ophub.tar.gz"
           
-          wget -q "$HEADER_URL" -O kernel-headers.tar.gz
-          mkdir -p kernel-headers
-          tar -xzf kernel-headers.tar.gz -C kernel-headers
+          mkdir -p header-${{ env.KERNEL_VERSION }}-ophub
+          kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${{ env.KERNEL_VERSION }}.tar.gz"
+          wget -q "$kernal_URL" -O ${{ env.KERNEL_VERSION }}.tar.gz
+          tar -xzf ${{ env.KERNEL_VERSION }}.tar.gz
+
+          # 解压 header 包到当前目录，得到 header-6.18.66-ophub 目录
+          tar -xzf ${{ env.KERNEL_VERSION }}/header-${{ env.KERNEL_VERSION }}-ophub.tar.gz -C header-${{ env.KERNEL_VERSION }}-ophub
           
-          # 验证解压结构
-          ls -R kernel-headers | head -20
+          # 查找提取后的头文件目录路径
+          export KSRC_DIR=header-${{ env.KERNEL_VERSION }}-ophub
+          
+          if [ -z "$KSRC_DIR" ]; then
+            echo "Error: Could not find linux-headers directory in extracted deb."
+            ls -R kernel-headers
+            exit 1
+          fi
+          
+          echo "Kernel headers found at: $KSRC_DIR"
+          echo "KSRC=$KSRC_DIR" >> $GITHUB_ENV
+          
+          # 验证 Makefile
+          if [ ! -f "$KSRC_DIR/Makefile" ]; then
+            echo "Error: Makefile not found in $KSRC_DIR"
+            exit 1
+          fi
+
+      - name: Build Driver Module
+        run: |
+          cd driver-src
+          
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          # 使用上一步设置的环境变量
+          export KSRC="$KSRC"
+          
+          echo "Building with KSRC: $KSRC"
+          
+          make -j$(nproc) \
+            ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CONFIG_RTL8189ES=m \
+            -C "$KSRC" \
+            M="$PWD" \
+            modules
+            
+          # ... 后续步骤不变
+
 
       - name: Clone Driver Source
         run: |
