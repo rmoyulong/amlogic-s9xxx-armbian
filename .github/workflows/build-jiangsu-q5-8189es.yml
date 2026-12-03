@@ -1,12 +1,5 @@
 name: 构建江苏Q5 RTL8189ES 6.18.66 驱动
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [ master, main ]
-    paths:
-      - '.github/workflows/build-jiangsu-q5-8189es.yml'   
-
 env:
   KERNEL_VERSION: 6.18.66
   DRIVER_REPO: https://github.com/jwrdegoede/rtl8189ES_linux.git
@@ -103,6 +96,13 @@ jobs:
           echo "Build completed. Searching for .ko files..."
           find . -name "*.ko" -ls
 
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtl8189es-ko-${{ env.KERNEL_VERSION }}
+          path: driver-src/*.ko
+          retention-days: 7
+
       - name: Check Module Info (Optional)
         run: |
           cd driver-src
@@ -118,6 +118,7 @@ jobs:
             echo "Error: No .ko file generated!"
             exit 1
           fi
+
 		  
       # 【步骤 7】发布到 Release (可选)
       - name: Release to GitHub
