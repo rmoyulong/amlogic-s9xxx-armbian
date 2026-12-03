@@ -34,8 +34,7 @@ jobs:
           REPO_BRANCH="master"
           
           git clone -q --single-branch --depth=1 --branch=${REPO_BRANCH} ${REPO_URL} rtl8189ES_linux
-		  
-          # 可选：如果需要特定分支，可以在此 checkout，默认是 master
+		  # 可选：如果需要特定分支，可以在此 checkout，默认是 master
 
       # 4. 下载内核头文件并准备
       - name: Prepare Kernel Headers
