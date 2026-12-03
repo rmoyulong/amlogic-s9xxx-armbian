@@ -2,6 +2,8 @@ name: 构建江苏Q5 rtl8189es 驱动 - 内核6.18.y
 
 on:
   workflow_dispatch: # 允许在 GitHub 页面上手动触发
+  paths:
+    - '.github/workflows/build-jiangsu-q5-8189es.yml'
 
 jobs:
   build-driver:
@@ -67,16 +69,16 @@ jobs:
           # 例如：export KSRC=${{ github.workspace }}/kernel-headers
 
           kernel_version="6.18.66"
+          mkdir -p header-${kernel_version}-ophub
           kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${kernel_version}.tar.gz"
           wget -q "$kernal_URL" -O ${kernel_version}.tar.gz
           tar -xzf ${kernel_version}.tar.gz
           
           # 此时目录里会有 header-${kernel_version}-ophub.tar.gz，解压它
-          tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz
-          ls 
+          tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz -C "header-${kernel_version}-ophub"
 
           # 假设解压后得到 header-${kernel_version}-ophub 目录
-          export KSRC=$(realpath header-${kernel_version}-ophub)
+          export KSRC="header-${kernel_version}-ophub"
 
           # 验证 KSRC 里是否有 Makefile
           ls "$KSRC/Makefile"
