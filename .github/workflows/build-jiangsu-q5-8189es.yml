@@ -76,18 +76,31 @@ jobs:
           export CROSS_COMPILE=aarch64-linux-gnu-
           export KSRC=$(pwd)/../header-6.18.66-ophub
 
-          echo "Starting compilation with KSRC: $KSRC"
+          # 【关键修改】
+          # 1. 确保使用 x86_64 的编译器来编译 host 工具 (如 conf, genksyms 等)
+          # 默认情况下，make 会使用 gcc (x86_64) 作为 HOSTCC，这通常是正确的。
+          # 但为了保险，显式指定 HOSTCC 和 HOSTCXX
+          export HOSTCC=gcc
+          export HOSTCXX=g++
+          export CC=aarch64-linux-gnu-gcc
+          export LD=aarch64-linux-gnu-ld
+
+          echo "Cleaning any stale ARM binaries in scripts..."
+          # 可选：清理可能存在的错误架构二进制文件
+          rm -f $KSRC/scripts/kconfig/conf
+          rm -f $KSRC/scripts/basic/fixdep
           
-          # 生成必要的脚本工具
-          make -C "$KSRC" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- scripts
+          # 2. 重新编译 host 工具 (这一步会在 x86_64 上运行)
+          make -C "$KSRC" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCC=gcc HOSTLD=ld scripts
           
-          # 编译模块
+          # 3. 编译驱动模块
+          echo "Starting module compilation..."
           make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -C "$KSRC" M="$PWD" modules
           
-          # 检查输出
-          echo "=== Build Output ==="
+          # 4. 检查输出
           ls -lh 8189es.ko
           file 8189es.ko
+
 
       # 5. 上传产物
       - name: Upload Artifact
