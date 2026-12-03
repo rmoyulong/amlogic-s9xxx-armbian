@@ -88,18 +88,39 @@ jobs:
           set -e
           cd rtl8189ES_linux
 
-          # 使用从上一步骤传递过来的 KSRC 变量
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
           export KSRC=${{ env.KSRC }}
 
           echo "Starting compilation with KSRC: $KSRC"
           
-          # 编译模块
-          # QEMU 会自动拦截并模拟执行 ARM64 的 modpost
-          make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -C "$KSRC" M="$PWD" modules
+          # 1. 清理旧文件
+          make clean ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -C "$KSRC" M="$PWD" || true
           
-          echo "=== Build Result ==="
+          # 2. 编译模块 (增加 V=1 以显示详细输出，便于调试)
+          # 注意：有些驱动 Makefile 需要指定 CONFIG_RTL8189ES=m
+          make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- V=1 -C "$KSRC" M="$PWD" modules
+          
+          # 3. 【关键调试】查找所有生成的 .ko 文件
+          echo "=== Searching for generated .ko files ==="
+          find . -name "*.ko" -ls
+          
+          # 4. 检查是否存在 8189es.ko 或 rtl8189es.ko
+          if [ -f "8189es.ko" ]; then
+            echo "Found 8189es.ko"
+            mv 8189es.ko ../8189es.ko
+          elif [ -f "rtl8189es.ko" ]; then
+            echo "Found rtl8189es.ko, renaming to 8189es.ko"
+            mv rtl8189es.ko ../8189es.ko
+          else
+            echo "Error: No .ko file found!"
+            # 列出目录内容以便调试
+            ls -lh
+            exit 1
+          fi
+
+          # 5. 验证最终文件
+          cd ..
           ls -lh 8189es.ko
           file 8189es.ko
 
@@ -123,3 +144,7 @@ jobs:
             - &zwnj;**Kernel Version**&zwnj;: 6.18.66-ophub (stable)
             - &zwnj;**Platform**&zwnj;: Amlogic (Q5/Q7/etc.)
             - &zwnj;**Architecture**&zwnj;: ARM64 (aarch64)
+            # 在 Q5 上执行
+            sudo cp 8189es.ko /lib/modules/$(uname -r)/kernel/drivers/net/wireless/
+            sudo depmod -a
+            sudo modprobe 8189es
