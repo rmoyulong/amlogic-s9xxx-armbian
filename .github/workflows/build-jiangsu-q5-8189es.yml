@@ -31,12 +31,7 @@ jobs:
         run: |
           git clone https://github.com/jwrdegoede/rtl8189ES_linux.git
           cd rtl8189ES_linux
-
-      - name: Check Toolchain Path
-        run: |
-          ls -la /opt/toolchain
-          find /opt/toolchain -name "aarch64-none-linux-gnu-gcc"
-          
+         
       # 4. 关键步骤：编译驱动
       # 注意：这里需要你的 Q5 系统对应的内核头文件 (KSRC)。
       # 如果你之前通过 ophub 的 action 编译过内核，请将生成的 header-*.tar.gz 解压到当前工作区，并修改 KSRC 路径。
