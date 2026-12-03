@@ -1,11 +1,13 @@
 name: 构建江苏Q5 rtl8189es 驱动 - 内核6.18.y
 
 on:
-  workflow_dispatch: # 允许在 GitHub 页面上手动触发
+  workflow_dispatch: # 允许手动触发
   push:
     branches: [ master, main ]
     paths:
       - '.github/workflows/build-jiangsu-q5-8189es.yml' 
+      - 'config-6.18.66' # 当配置文件更新时也触发
+
 jobs:
   build-driver:
     runs-on: ubuntu-latest
@@ -13,73 +15,104 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 1. 下载 ophub 官方推荐的 aarch64 交叉编译工具链
-      - name: Download Cross Toolchain
+      # 1. 安装交叉编译工具链和依赖
+      - name: Setup Build Environment
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          export CROSS_COMPILE=aarch64-linux-gnu-
+          sudo apt-get install -y gcc-aarch64-linux-gnu build-essential bc bison flex libssl-dev wget tar
 
-      # 2. 安装编译依赖 (以防万一)
-      - name: Install Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential bc bison flex libssl-dev
-
-      # 3. 下载 rtl8189ES 驱动源码
+      # 2. 下载驱动源码
       - name: Clone Driver Source
         run: |
           git clone https://github.com/jwrdegoede/rtl8189ES_linux.git
           cd rtl8189ES_linux
+          # 可选：如果需要特定分支，可以在此 checkout，默认是 master
+
+      # 3. 下载内核头文件并准备配置
+      - name: Prepare Kernel Headers and Config
+        run: |
+          set -e
+          kernel_version="6.18.66"
           
-      # 4. 关键步骤：编译驱动
-      # 注意：这里需要你的 Q5 系统对应的内核头文件 (KSRC)。
-      # 如果你之前通过 ophub 的 action 编译过内核，请将生成的 header-*.tar.gz 解压到当前工作区，并修改 KSRC 路径。
-      # 这里假设你已经将内核头文件放置在了 kernel-headers 目录下。
-      - name: Build Driver
+          # 创建目录
+          mkdir -p header-${kernel_version}-ophub
+          
+          # 下载 Ophub 内核包
+          kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${kernel_version}.tar.gz"
+          echo "Downloading kernel package from: $kernal_URL"
+          wget -q "$kernal_URL" -O ${kernel_version}.tar.gz
+          
+          # 解压主包
+          tar -xzf ${kernel_version}.tar.gz
+          
+          # 解压头文件包到指定目录
+          if [ -f "${kernel_version}/header-${kernel_version}-ophub.tar.gz" ]; then
+            tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz -C header-${kernel_version}-ophub
+          else
+            # 兼容不同打包结构，尝试直接查找
+            find . -name "header-${kernel_version}-ophub.tar.gz" -exec tar -xzf {} -C header-${kernel_version}-ophub \;
+          fi
+
+          export KSRC=$(pwd)/header-${kernel_version}-ophub
+          
+          # 【关键】复制配置文件
+          # 确保 config-6.18.66 在仓库根目录
+          if [ -f "config-${kernel_version}" ]; then
+            cp config-${kernel_version} $KSRC/.config
+            echo "✅ Config file copied successfully."
+            ls -lh $KSRC/.config
+          else
+            echo "❌ Error: config-${kernel_version} not found in repository root!"
+            exit 1
+          fi
+
+      # 4. 编译驱动
+      - name: Build Driver Module
         run: |
           set -e
           cd rtl8189ES_linux
 
-          # 使用 apt 安装的交叉编译器前缀
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
+          export KSRC=$(pwd)/../header-6.18.66-ophub
 
-          # 验证编译器可用
-          which ${CROSS_COMPILE}gcc
-          ${CROSS_COMPILE}gcc --version
-
-          kernel_version="6.18.66"
-          mkdir -p header-${kernel_version}-ophub
-          kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${kernel_version}.tar.gz"
-          wget -q "$kernal_URL" -O ${kernel_version}.tar.gz
-          tar -xzf ${kernel_version}.tar.gz
-
-          # 解压 header 包到当前目录，得到 header-6.18.66-ophub 目录
-          tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz -C header-${kernel_version}-ophub
-
-          export KSRC=header-${kernel_version}-ophub
-          echo "KSRC=$KSRC"
-          ls "$KSRC/Makefile"
-
-          # 让内核构建系统为当前 x86_64 宿主机重新生成必要的 host 工具
-          #make -C "$KSRC" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- prepare
+          echo "Starting compilation with KSRC: $KSRC"
+          
+          # 生成必要的脚本工具
           make -C "$KSRC" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- scripts
           
+          # 编译模块
           make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -C "$KSRC" M="$PWD" modules
+          
+          # 检查输出
+          echo "=== Build Output ==="
           ls -lh 8189es.ko
           file 8189es.ko
-        
-      - name: 发布到 GitHub Release
-        uses: softprops/action-gh-release@v2
+
+      # 5. 上传产物
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: P201_Q5_8189es-driver-6.18.y
-          allowUpdates: true
-          replacesArtifacts: true
-          artifactErrorsFailBuild: true
-          files: |
-            rtl8189ES_linux/8189es.ko
+          name: rtl8189es-driver-6.18.66
+          path: rtl8189ES_linux/8189es.ko
+
+      # 6. 发布到 Release (可选，如果不需要自动发布可注释掉)
+      - name: Release to GitHub
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        with:
+          tag_name: v6.18.66-rtl8189es
+          files: rtl8189ES_linux/8189es.ko
           body: |
-            ====================🧊固件信息🧊=======================
-            ➦ 📒 固件名称：江苏Q5 8189es WIFI驱动
-            ➦ 💻 固件平台：Armbian amlogic GXBB(s905m)     
+            ## RTL8189ES WiFi Driver for Amlogic S9xxx
+            
+            - &zwnj;**Kernel Version**&zwnj;: 6.18.66-ophub (stable)
+            - &zwnj;**Platform**&zwnj;: Amlogic (Q5/Q7/etc.)
+            - &zwnj;**Architecture**&zwnj;: ARM64 (aarch64)
+            
+            ### Installation on Device:
+            ```bash
+            sudo cp 8189es.ko /lib/modules/$(uname -r)/kernel/drivers/net/wireless/
+            sudo depmod -a
+            sudo modprobe 8189es
+            ```
