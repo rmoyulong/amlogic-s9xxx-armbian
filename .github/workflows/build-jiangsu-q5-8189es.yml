@@ -63,7 +63,7 @@ jobs:
           ls "$KSRC/Makefile"
 
           # 让内核构建系统为当前 x86_64 宿主机重新生成必要的 host 工具
-          make -C "$KSRC" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- prepare
+          #make -C "$KSRC" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- prepare
           make -C "$KSRC" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- scripts
           
           make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -C "$KSRC" M="$PWD" modules
