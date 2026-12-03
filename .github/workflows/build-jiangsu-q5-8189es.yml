@@ -1,12 +1,12 @@
-name: 构建江苏Q5 rtl8189es 驱动 - 内核6.18.y
+name: 构建江苏Q5 rtl8189es 驱动 - 内核6.18.y (QEMU Mode)
 
 on:
-  workflow_dispatch: # 允许手动触发
+  workflow_dispatch:
   push:
     branches: [ master, main ]
     paths:
       - '.github/workflows/build-jiangsu-q5-8189es.yml' 
-      - 'config-6.18.66' # 当配置文件更新时也触发
+      - 'config-6.18.66'
 
 jobs:
   build-driver:
@@ -15,58 +15,61 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 1. 安装交叉编译工具链和依赖
-      - name: Setup Build Environment
+      # 【关键步骤 1】设置 QEMU 以支持 ARM64 二进制执行
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      # 2. 安装交叉编译工具链
+      - name: Install Cross Toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu build-essential bc bison flex libssl-dev wget tar
 
-      # 2. 下载驱动源码
+      # 3. 下载驱动源码
       - name: Clone Driver Source
         run: |
-          git clone https://github.com/jwrdegoede/rtl8189ES_linux.git
+          REPO_BRANCH="master"
+          REPO_URL="https://github.com/jwrdegoede/rtl8189ES_linux.git"
+          
+          git clone -q --single-branch --depth=1 --branch=${REPO_BRANCH} ${REPO_URL}
           cd rtl8189ES_linux
+		  
           # 可选：如果需要特定分支，可以在此 checkout，默认是 master
 
-      # 3. 下载内核头文件并准备配置
-      - name: Prepare Kernel Headers and Config
+      # 4. 下载内核头文件并准备
+      - name: Prepare Kernel Headers
         run: |
           set -e
           kernel_version="6.18.66"
-          
-          # 创建目录
           mkdir -p header-${kernel_version}-ophub
           
-          # 下载 Ophub 内核包
           kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${kernel_version}.tar.gz"
-          echo "Downloading kernel package from: $kernal_URL"
           wget -q "$kernal_URL" -O ${kernel_version}.tar.gz
-          
-          # 解压主包
           tar -xzf ${kernel_version}.tar.gz
           
-          # 解压头文件包到指定目录
-          if [ -f "${kernel_version}/header-${kernel_version}-ophub.tar.gz" ]; then
-            tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz -C header-${kernel_version}-ophub
-          else
-            # 兼容不同打包结构，尝试直接查找
-            find . -name "header-${kernel_version}-ophub.tar.gz" -exec tar -xzf {} -C header-${kernel_version}-ophub \;
-          fi
+          # 解压头文件
+          tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz -C header-${kernel_version}-ophub
 
           export KSRC=$(pwd)/header-${kernel_version}-ophub
           
-          # 【关键】复制配置文件
-          # 确保 config-6.18.66 在仓库根目录
-          if [ -f "config-${kernel_version}" ]; then
-            cp config-${kernel_version} $KSRC/.config
-            echo "✅ Config file copied successfully."
-            ls -lh $KSRC/.config
-          else
-            echo "❌ Error: config-${kernel_version} not found in repository root!"
-            exit 1
-          fi
+          # 复制配置文件
+          cp config-${kernel_version} $KSRC/.config
+          echo "Config copied."
+          
+          # 创建必要的空文件以绕过检查
+          mkdir -p $KSRC/include/generated
+          mkdir -p $KSRC/include/config
+          touch $KSRC/include/generated/autoconf.h
+          touch $KSRC/include/config/auto.conf
+          
+          # 【关键】验证 modpost 是否可执行（现在通过 QEMU 应该可以了）
+          file $KSRC/scripts/mod/modpost
+          # 尝试运行一下看看是否还报错
+          $KSRC/scripts/mod/modpost --version || true
 
-      # 4. 编译驱动
+      # 5. 编译驱动
       - name: Build Driver Module
         run: |
           set -e
@@ -76,41 +79,17 @@ jobs:
           export CROSS_COMPILE=aarch64-linux-gnu-
           export KSRC=$(pwd)/../header-6.18.66-ophub
 
-          # 1. 验证 .config 是否存在
-          if [ ! -f "$KSRC/.config" ]; then
-            echo "Error: .config not found in KSRC!"
-            exit 1
-          fi
-          echo "Config file found."
-
-          # 2. 【关键技巧】手动创建空的 autoconf.h 和 auto.conf
-          # 因为 header 包里没有 Kconfig，我们无法生成它们，但编译模块时可能需要它们存在
-          mkdir -p $KSRC/include/generated
-          mkdir -p $KSRC/include/config
+          # 注意：由于启用了 QEMU，这里的 HOSTCC 仍然应该是 x86_64 的 gcc，
+          # 但那些预编译的 ARM64 工具（如 modpost）现在可以通过 QEMU 运行了。
+          # 我们不需要指定 HOSTCC 为 aarch64，因为 modpost 是预编译好的 ARM64 二进制。
           
-          # 创建一个空的 autoconf.h，防止编译脚本检查失败
-          touch $KSRC/include/generated/autoconf.h
-          # 创建一个空的 auto.conf
-          touch $KSRC/include/config/auto.conf
-          
-          # 3. 直接编译模块
-          # 注意：这里不再调用 make scripts 或 make olddefconfig
-          echo "Compiling module directly..."
+          echo "Starting compilation with QEMU support..."
           make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -C "$KSRC" M="$PWD" modules
           
-          # 4. 检查输出
-          echo "=== Build Result ==="
           ls -lh 8189es.ko
           file 8189es.ko
 
-      # 5. 上传产物
-      - name: Upload Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: rtl8189es-driver-6.18.66
-          path: rtl8189ES_linux/8189es.ko
-
-      # 6. 发布到 Release (可选，如果不需要自动发布可注释掉)
+      # 6. 发布到 Release 
       - name: Release to GitHub
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
