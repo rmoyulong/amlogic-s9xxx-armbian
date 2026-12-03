@@ -13,12 +13,12 @@ jobs:
       # 1. 下载 ophub 官方推荐的 aarch64 交叉编译工具链
       - name: Download Cross Toolchain
         run: |
-          TOOLCHAIN_URL="https://github.com/ophub/kernel/releases/download/dev/arm-gnu-toolchain-15.3.rel1-aarch64-aarch64-none-linux-gnu.tar.xz"
+          TOOLCHAIN_URL="https://github.com/ophub/kernel/releases/download/toolchain/arm-gnu-toolchain-15.3.rel2-aarch64-aarch64-none-linux-gnu.tar.xz"
           wget -q $TOOLCHAIN_URL -O toolchain.tar.xz
           mkdir -p /opt/toolchain
           tar -xJf toolchain.tar.xz -C /opt/toolchain
           # 将工具链路径添加到环境变量
-          echo "/opt/toolchain/arm-gnu-toolchain-15.3.rel1-aarch64-aarch64-none-linux-gnu/bin" >> $GITHUB_PATH
+          echo "/opt/toolchain/arm-gnu-toolchain-15.3.rel2-aarch64-aarch64-none-linux-gnu/bin" >> $GITHUB_PATH
 
       # 2. 安装编译依赖 (以防万一)
       - name: Install Dependencies
