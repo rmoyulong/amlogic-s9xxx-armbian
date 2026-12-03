@@ -35,11 +35,10 @@ jobs:
       - name: 下载并解压内核头文件
         run: |
           set -e
-          mkdir -p $GITHUB_WORKSPACE/header-${KVER}-ophub
           curl -fL -o /tmp/k.tar.gz \
             "https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/${KREL}/${KVER}.tar.gz"
           tar -xzf /tmp/k.tar.gz -C /tmp
-          tar -xzf "/tmp/${KVER}/header-${KVER}-ophub.tar.gz" -C "$GITHUB_WORKSPACE/header-${KVER}-ophub"
+          tar -xzf "/tmp/${KVER}/header-${KVER}-ophub.tar.gz" -C "$GITHUB_WORKSPACE"
           test -f "$GITHUB_WORKSPACE/header-${KVER}-ophub/Makefile"
           echo "KSRC=$GITHUB_WORKSPACE/header-${KVER}-ophub" >> "$GITHUB_ENV"
 
@@ -56,6 +55,18 @@ jobs:
               modpost.c file2alias.c sumversion.c symsearch.c )
           test -x scripts/basic/fixdep
           test -x scripts/mod/modpost
+
+      # 【关键修复】本机 GCC(13) 不认识内核用 GCC15 探测出的 -fmin-function-alignment。
+      # 内核 Makefile 是无条件按 auto.conf 里的开关加这个选项的，这里把开关关掉，
+      # 让它回退到 GCC13 支持的 -falign-functions=(4)。
+      - name: 适配本机 GCC（关闭 GCC15 专属的 -fmin-function-alignment）
+        run: |
+          set -e
+          grep -q '^CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT=y' "$KSRC/include/config/auto.conf"
+          sed -i \
+            's/^CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT=y/# CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT is not set/' \
+            "$KSRC/include/config/auto.conf"
+          grep -n "MIN_FUNCTION_ALIGNMENT" "$KSRC/include/config/auto.conf"
 
       - name: 拉取驱动源码并打补丁
         run: |
@@ -87,6 +98,7 @@ jobs:
           if-no-files-found: error
 
       - name: 发布 Release
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: 8189es-${{ env.KVER }}-${{ github.run_number }}
