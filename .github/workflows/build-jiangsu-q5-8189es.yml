@@ -9,7 +9,8 @@ on:
 
 env:
   KERNEL_VERSION: 6.18.66
-  DRIVER_REPO: https://github.com/CGarces/rtl8189ES_linux.git
+  DRIVER_REPO: https://github.com/jwrdegoede/rtl8189ES_linux.git
+  RUN_NOW: false
 
 permissions:
   contents: write
@@ -65,10 +66,12 @@ jobs:
         run: |
           git clone ${{ env.DRIVER_REPO }} driver-src
           cd driver-src
-          echo "Current driver commit:"
-          git log --oneline -1
+          #echo "Current driver commit:"
+          #git log --oneline -1
+          git checkout 36d917d5069f25f4c36b8b4d8b17b5d02e9116e9
 
       - name: Apply Kernel 6.18 Compatibility Fixes (Direct Sed)
+        if: env.RUN_NOW == true
         run: |
           cd driver-src
           
