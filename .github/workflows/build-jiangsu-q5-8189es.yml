@@ -15,11 +15,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 【步骤 1】设置 QEMU 和 ARM64 运行库 (必须最先执行)
+      # 【步骤 1】手动设置 QEMU 和 ARM64 库
       - name: Set up QEMU and ARM64 Libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-user-static binfmt-support
+          # 注意：在 Ubuntu 26.04 中，使用 qemu-user-binfmt 代替 qemu-user-static
+          sudo apt-get install -y qemu-user-binfmt binfmt-support
+          
+          # 确保 binfmt 已注册
           sudo update-binfmts --enable qemu-aarch64
           
           # 添加 ARM64 架构支持并安装基础库
@@ -28,7 +31,8 @@ jobs:
           sudo apt-get install -y libc6:arm64 libstdc++6:arm64
           
           echo "QEMU setup complete."
-          qemu-aarch64 --version
+          qemu-aarch64 --version || true
+
 
       # 【步骤 2】安装交叉编译工具链
       - name: Install Cross Toolchain
