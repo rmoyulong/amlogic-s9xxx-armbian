@@ -119,7 +119,6 @@ jobs:
           
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
-          export KSRC=$(pwd)/../kernel-headers
           
           if [ ! -f "$KSRC/Makefile" ]; then
             echo "Error: Makefile not found in $KSRC"
