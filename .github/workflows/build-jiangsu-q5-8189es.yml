@@ -72,10 +72,10 @@ jobs:
           tar -xzf ${kernel_version}.tar.gz
           
           # 此时目录里会有 header-${kernel_version}-ophub.tar.gz，解压它
-          tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz
+          tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz -C header-${kernel_version}-ophub
 
           # 假设解压后得到 header-${kernel_version}-ophub 目录
-          export KSRC=$(realpath header-${kernel_version}-ophub)
+          export KSRC=header-${kernel_version}-ophub
 
           # 验证 KSRC 里是否有 Makefile
           ls "$KSRC/Makefile"
