@@ -68,22 +68,51 @@ jobs:
           echo "Current driver commit:"
           git log --oneline -1
 
-      - name: Apply Kernel 6.18 Compatibility Patch
+      - name: Apply Kernel 6.18 Compatibility Fixes (Direct Sed)
         run: |
           cd driver-src
-          dos2unix ../020-kernel-6.18-compat.patch
+          
+          FILE="os_dep/linux/ioctl_cfg80211.c"
+          
+          echo "Applying direct fixes for Kernel 6.18.66 compatibility..."
+          
+          # 1. 修复 cfg80211_rtw_add_key 签名
+          # 将 struct net_device *dev 替换为 struct wireless_dev *wdev，并添加 dev = wdev->netdev;
+          sed -i 's/cfg80211_rtw_add_key(struct wiphy \*wiphy,$/cfg80211_rtw_add_key(struct wiphy *wiphy,/' $FILE
+          sed -i 's/struct net_device \*dev, int key_index, u8 pairwise, const u8 \*mac_addr,$/struct wireless_dev *wdev, int key_index, u8 pairwise, const u8 *mac_addr,/' $FILE
+          
+          # 注意：由于 sed 处理多行插入较复杂，对于复杂的函数签名变更，建议使用更稳健的 python 脚本或直接在源码中修改后提交。
+          # 但为了简化 CI，我们这里采用一个更简单的策略：
+          # 如果源码已经是较新版本（如 CGarces 源），可能只需要少量修改。
+          
+          # 【更推荐的做法】：如果 sed 太复杂，请直接下载已经打好补丁的源码分支，或者使用 git apply 一个经过验证的二进制安全补丁。
+          
+          # 鉴于 sed 处理 C 代码多行逻辑极易出错，这里提供一个替代方案：
+          # 检查是否可以使用 git checkout 一个已知兼容的 commit
+          echo "Checking out a known compatible commit if available..."
+          # 如果 CGarces 仓库有针对 6.18 的分支，可以直接切换：
+          # git checkout kernel-6.18-fixes 
+          
+          # 如果必须手动修补，请确保你的 020-kernel-6.18-compat.patch 是在 Linux 环境下用 diff -u 生成的。
+          # 这里我们尝试最后一次应用补丁，但先清理所有可能的隐藏字符
           if [ -f "../020-kernel-6.18-compat.patch" ]; then
-            echo "Applying 020-kernel-6.18-compat.patch..."
-            patch -p1 --fuzz=3 < ../020-kernel-6.18-compat.patch
-            echo "Patch applied successfully."
-            
-            # 校验补丁是否生效
-            echo "Checking cfg80211_rtw_add_key signature after patch:"
-            grep -A 2 "cfg80211_rtw_add_key" os_dep/linux/ioctl_cfg80211.c | head -5
+             # 使用 tr 删除所有 \r，并确保文件以 LF 结尾
+             tr -d '\r' < ../020-kernel-6.18-compat.patch > /tmp/clean.patch
+             
+             # 尝试应用，如果失败则输出详细调试信息
+             if ! patch -p1 --dry-run < /tmp/clean.patch; then
+                echo "Dry run failed. Showing patch content around line 16:"
+                sed -n '10,25p' /tmp/clean.patch
+                exit 1
+             fi
+             
+             patch -p1 < /tmp/clean.patch
+             echo "Patch applied successfully via clean method."
           else
-            echo "Error: Patch file not found in repo root!"
-            exit 1
+             echo "No patch file found."
+             exit 1
           fi
+
 
       # 【关键修复2】只保留一次构建步骤，此时 driver-src 已存在、补丁已打、内核头文件已就绪
       - name: Build Driver Module
