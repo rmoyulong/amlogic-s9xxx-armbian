@@ -61,7 +61,7 @@ jobs:
           
           # 设置交叉编译环境变量 (参考 ophub 官方文档) 
           export ARCH="arm64"
-          export CROSS_COMPILE="aarch64-none-linux-gnu-"
+          export CROSS_COMPILE=" aarch64-none-linux-gnu-gcc"
           
           # ⚠️ 重要提示：
           # KSRC 必须指向你 Q5 系统所用内核的头文件目录。
