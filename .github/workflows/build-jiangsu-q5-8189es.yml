@@ -1,120 +1,131 @@
-name: 构建江苏Q5 rtl8189es 驱动 - 内核6.18.y (QEMU Fixed)
+name: 构建江苏Q5 RTL8189ES 6.18.66 驱动
 
 on:
   workflow_dispatch:
   push:
     branches: [ master, main ]
     paths:
-      - '.github/workflows/build-jiangsu-q5-8189es.yml' 
-      - 'config-6.18.66'
+      - '.github/workflows/build-jiangsu-q5-8189es.yml'   
+
+env:
+  KERNEL_VERSION: 6.18.66
+  DRIVER_REPO: https://github.com/jwrdegoede/rtl8189ES_linux.git
+  # 如果 jwrdegoede 源太旧，建议换成社区维护版，例如：
+  # DRIVER_REPO: https://github.com/CGarces/rtl8189ES_linux.git
 
 jobs:
-  build-driver:
+  build:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # 【步骤 1】手动设置 QEMU 和 ARM64 库
-      - name: Set up QEMU and ARM64 Libraries
+      - name: Install Dependencies
         run: |
           sudo apt-get update
-          # 注意：在 Ubuntu 26.04 中，使用 qemu-user-binfmt 代替 qemu-user-static
-          sudo apt-get install -y qemu-user-binfmt binfmt-support
-          
-          # 确保 binfmt 已注册
-          sudo update-binfmts --enable qemu-aarch64
-          
-          # 添加 ARM64 架构支持并安装基础库
-          sudo dpkg --add-architecture arm64
-          sudo apt-get update
-          sudo apt-get install -y libc6:arm64 libstdc++6:arm64
-          
-          echo "QEMU setup complete."
-          qemu-aarch64 --version || true
+          sudo apt-get install -y \
+            bc \
+            bison \
+            flex \
+            libssl-dev \
+            libelf-dev \
+            gcc-aarch64-linux-gnu \
+            patch \
+            wget \
+            git
 
-
-      # 【步骤 2】安装交叉编译工具链
-      - name: Install Cross Toolchain
+      - name: Download Kernel Headers
         run: |
-          sudo apt-get install -y gcc-aarch64-linux-gnu build-essential bc bison flex libssl-dev wget tar
+          echo "Downloading kernel headers for ${{ env.KERNEL_VERSION }}"
+          # 这里假设你使用 Ophub 发布的标准头文件包，地址需根据实际发布源调整
+          # 如果 Ophub 没有直接提供 .deb 或 tar.gz，可能需要从 Armbian 或其他源获取
+          # 以下是一个示例链接，请替换为你实际使用的 6.18.66 头文件下载地址
+          HEADER_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/header-${{ env.KERNEL_VERSION }}-ophub.tar.gz"
+          
+          wget -q "$HEADER_URL" -O kernel-headers.tar.gz
+          mkdir -p kernel-headers
+          tar -xzf kernel-headers.tar.gz -C kernel-headers
+          
+          # 验证解压后的目录结构，通常需要在里面找到 Makefile
+          ls -R kernel-headers | head -20
 
-      # 【步骤 3】下载驱动源码
-      - name: Clone Latest RTL8189ES Source
+      - name: Clone Driver Source
         run: |
-          git clone https://github.com/jwrdegoede/rtl8189ES_linux.git
-          cd rtl8189ES_linux
-          # 打印实际使用的 commit，确认不是旧版本
-          git log --oneline -3
-          echo "=== 检查关键函数签名是否为新版 ==="
-          sed -n '10090,10095p' os_dep/linux/ioctl_cfg80211.c
+          git clone ${{ env.DRIVER_REPO }} driver-src
+          cd driver-src
+          echo "Current commit:"
+          git log --oneline -1
 
-      # 【步骤 4】下载内核头文件并准备配置
-      - name: Prepare Kernel Headers
+      - name: Apply Kernel 6.18 Compatibility Patch
         run: |
-          set -e
-          kernel_version="6.18.66"
-          mkdir -p header-${kernel_version}-ophub
-          
-          kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${kernel_version}.tar.gz"
-          echo "Downloading kernel package..."
-          wget -q "$kernal_URL" -O ${kernel_version}.tar.gz
-          tar -xzf ${kernel_version}.tar.gz
-          
-          # 解压头文件
-          tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz -C header-${kernel_version}-ophub
-
-          # 将 KSRC 路径写入 GITHUB_ENV，以便后续步骤使用
-          echo "KSRC=$(pwd)/header-${kernel_version}-ophub" >> $GITHUB_ENV
-          
-          # 复制配置文件
-          if [ -f "config-${kernel_version}" ]; then
-            cp config-${kernel_version} header-${kernel_version}-ophub/.config
-            echo "Config copied."
+          cd driver-src
+          if [ -f "../020-kernel-6.18-compat.patch" ]; then
+            echo "Applying patch 020-kernel-6.18-compat.patch..."
+            # --fuzz=3 允许一定的上下文偏移，提高补丁成功率
+            patch -p1 --fuzz=3 < ../020-kernel-6.18-compat.patch
+            echo "Patch applied successfully."
+            
+            # 验证关键函数是否已修改
+            echo "Checking cfg80211_rtw_add_key signature..."
+            grep -A 2 "cfg80211_rtw_add_key" os_dep/linux/ioctl_cfg80211.c | head -5
           else
-            echo "Error: config-${kernel_version} not found!"
+            echo "Warning: Patch file not found in root directory!"
             exit 1
           fi
-          
-          # 创建必要的空文件以绕过部分检查
-          mkdir -p header-${kernel_version}-ophub/include/generated
-          mkdir -p header-${kernel_version}-ophub/include/config
-          touch header-${kernel_version}-ophub/include/generated/autoconf.h
-          touch header-${kernel_version}-ophub/include/config/auto.conf
-          
-          # 验证 modpost 是否可通过 QEMU 运行
-          echo "Verifying modpost execution via QEMU..."
-          file header-${kernel_version}-ophub/scripts/mod/modpost
-          header-${kernel_version}-ophub/scripts/mod/modpost --version || true
 
-      # 【步骤 5】编译驱动模块
       - name: Build Driver Module
         run: |
-          set -e
-          cd rtl8189ES_linux
+          cd driver-src
+          
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
-          export KSRC=${{ env.KSRC }}
-          make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
-            CONFIG_RTL8189ES=m -C "$KSRC" M="$PWD" modules
-          find . -name "*.ko" -exec mv {} ../8189es.ko \;
-          ls -lh ../8189es.ko && file ../8189es.ko
+          # 指向解压后的内核头文件目录
+          export KSRC=$(pwd)/../kernel-headers
+          
+          # 确认 KSRC 下有 Makefile
+          if [ ! -f "$KSRC/Makefile" ]; then
+            echo "Error: Makefile not found in $KSRC"
+            ls -R $KSRC | head -20
+            exit 1
+          fi
 
+          echo "Starting compilation..."
+          # 关键：必须传入 CONFIG_RTL8189ES=m，否则 modules.order 为空
+          make -j$(nproc) \
+            ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CONFIG_RTL8189ES=m \
+            -C "$KSRC" \
+            M="$PWD" \
+            modules
 
-      # 【步骤 6】上传产物
-      - name: Upload Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: rtl8189es-driver-6.18.66
-          path: rtl8189ES_linux/8189es.ko
+          echo "Build completed. Searching for .ko files..."
+          find . -name "*.ko" -ls
 
+      - name: Check Module Info (Optional)
+        run: |
+          cd driver-src
+          if [ -f "8189es.ko" ]; then
+            echo "=== Module Info ==="
+            modinfo 8189es.ko || echo "modinfo not available in runner, but file exists."
+            file 8189es.ko
+          elif [ -f "rtl8189es.ko" ]; then
+             mv rtl8189es.ko 8189es.ko
+             echo "Renamed rtl8189es.ko to 8189es.ko"
+             file 8189es.ko
+          else
+            echo "Error: No .ko file generated!"
+            exit 1
+          fi
+		  
       # 【步骤 7】发布到 Release (可选)
       - name: Release to GitHub
         uses: softprops/action-gh-release@v2
         if: github.event_name == 'workflow_dispatch'
         with:
-          tag_name: v6.18.66-rtl8189es-${{ github.run_number }}
-          files: rtl8189ES_linux/8189es.ko
+          tag_name: v6.18.66-rtl8189es 江苏Q5
+          files: driver-src/*.ko
           body: |
             ## RTL8189ES WiFi Driver for Amlogic S9xxx
             
