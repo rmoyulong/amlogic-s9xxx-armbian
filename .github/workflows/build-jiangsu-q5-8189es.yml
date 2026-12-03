@@ -61,15 +61,16 @@ jobs:
           
           # 设置交叉编译环境变量 (参考 ophub 官方文档) 
           export ARCH="arm64"
-          export CROSS_COMPILE=" aarch64-none-linux-gnu-gcc"
+          export CROSS_COMPILE="aarch64-none-linux-gnu-"   # 错误：引号里末尾多了一个空格
           
           # ⚠️ 重要提示：
           # KSRC 必须指向你 Q5 系统所用内核的头文件目录。
           # 由于这是云端环境，你无法直接使用 $(uname -r)。
           # 你需要先获取 6.18.y 内核的 header 包，解压后将其路径填入下方。
-          # 例如：export KSRC=${{ github.workspace }}/kernel-headers
 
+          #版本号
           kernel_version="6.18.66"
+          #header包 解压的目录
           mkdir -p header-${kernel_version}-ophub
           kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${kernel_version}.tar.gz"
           wget -q "$kernal_URL" -O ${kernel_version}.tar.gz
