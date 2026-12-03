@@ -1,5 +1,12 @@
 name: 构建江苏Q5 RTL8189ES 6.18.66 驱动
 
+# 【必须添加这部分】
+on:
+  workflow_dispatch:  # 允许在 GitHub 页面手动触发
+  push:
+    branches: [ master, main ]
+    paths:
+      - '.github/workflows/build-jiangsu-q5-8189es.yml'
 env:
   KERNEL_VERSION: 6.18.66
   DRIVER_REPO: https://github.com/CGarces/rtl8189ES_linux.git
