@@ -67,13 +67,12 @@ jobs:
           # 例如：export KSRC=${{ github.workspace }}/kernel-headers
 
           kernel_version="6.18.66"
-          mkdir -p header-${kernel_version}-ophub
           kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${kernel_version}.tar.gz"
           wget -q "$kernal_URL" -O ${kernel_version}.tar.gz
           tar -xzf ${kernel_version}.tar.gz
           
           # 此时目录里会有 header-${kernel_version}-ophub.tar.gz，解压它
-          tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz -C header-${kernel_version}-ophub
+          tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz
           ls 
 
           # 假设解压后得到 header-${kernel_version}-ophub 目录
