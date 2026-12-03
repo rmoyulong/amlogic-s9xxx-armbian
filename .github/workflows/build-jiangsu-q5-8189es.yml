@@ -30,11 +30,7 @@ jobs:
       # 3. 下载驱动源码
       - name: Clone Driver Source
         run: |
-          REPO_URL="https://github.com/jwrdegoede/rtl8189ES_linux.git"
-          REPO_BRANCH="master"
-          
-          git clone -q --single-branch --depth=1 --branch=${REPO_BRANCH} ${REPO_URL} rtl8189ES_linux
-		  # 可选：如果需要特定分支，可以在此 checkout，默认是 master
+          git clone https://github.com/jwrdegoede/rtl8189ES_linux.git
 
       # 4. 下载内核头文件并准备
       - name: Prepare Kernel Headers
