@@ -40,9 +40,12 @@ jobs:
           sudo apt-get install -y gcc-aarch64-linux-gnu build-essential bc bison flex libssl-dev wget tar
 
       # 【步骤 3】下载驱动源码
-      - name: Clone Driver Source
+      - name: Clone Latest RTL8189ES Source
         run: |
           git clone https://github.com/jwrdegoede/rtl8189ES_linux.git
+          cd rtl8189ES_linux
+          # 直接用最新 master，已适配到 Linux 7.2，无需 checkout 旧 commit
+          git log --oneline -1
 
       # 【步骤 4】下载内核头文件并准备配置
       - name: Prepare Kernel Headers
@@ -87,33 +90,13 @@ jobs:
         run: |
           set -e
           cd rtl8189ES_linux
-
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
           export KSRC=${{ env.KSRC }}
-
-          echo "Starting compilation with KSRC: $KSRC"
-
-          # 【关键修改】显式传入 CONFIG_RTL8189ES=m，否则 modules.order 为空、不生成 .ko
           make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
-            CONFIG_RTL8189ES=m \
-            -C "$KSRC" M="$PWD" modules
-
-          echo "=== Searching for generated .ko files ==="
-          find . -name "*.ko" -ls
-
-          if [ -f "8189es.ko" ]; then
-            mv 8189es.ko ../8189es.ko
-          elif [ -f "rtl8189es.ko" ]; then
-            mv rtl8189es.ko ../8189es.ko
-          else
-            echo "Error: No .ko file found!"
-            exit 1
-          fi
-
-          cd ..
-          ls -lh 8189es.ko
-          file 8189es.ko
+            CONFIG_RTL8189ES=m -C "$KSRC" M="$PWD" modules
+          find . -name "*.ko" -exec mv {} ../8189es.ko \;
+          ls -lh ../8189es.ko && file ../8189es.ko
 
 
       # 【步骤 6】上传产物
