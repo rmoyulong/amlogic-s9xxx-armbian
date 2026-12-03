@@ -1,0 +1,92 @@
+name: 构建江苏Q5 rtl8189es 驱动 - 内核6.18.y
+
+on:
+  workflow_dispatch: # 允许在 GitHub 页面上手动触发
+
+jobs:
+  build-driver:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 1. 下载 ophub 官方推荐的 aarch64 交叉编译工具链
+      - name: Download Cross Toolchain
+        run: |
+            # 获取 ophub/kernel 仓库 toolchain 标签下的 Release 资产列表
+            RELEASE_JSON=$(curl -s https://api.github.com/repos/ophub/kernel/releases/tags/toolchain)
+
+            # 使用 grep 和 sed 提取匹配的下载链接
+            # 这里假设文件名格式为 arm-gnu-toolchain-<version>-aarch64-aarch64-none-linux-gnu.tar.xz
+            TOOLCHAIN_URL=$(echo "$RELEASE_JSON" | grep -o '"browser_download_url": *"[^"]*arm-gnu-toolchain-[^"]*-aarch64-aarch64-none-linux-gnu\.tar\.xz"' | sed 's/.*"browser_download_url": *"//;s/"$//' | head -n 1)
+
+            # 检查是否成功获取
+            if [ -z "$TOOLCHAIN_URL" ]; then
+              echo "错误: 未找到匹配的工具链下载链接"
+              exit 1
+            fi
+
+            echo "找到最新工具链: $TOOLCHAIN_URL"
+
+            # 下载并解压
+            wget -q "$TOOLCHAIN_URL" -O toolchain.tar.xz
+            mkdir -p /opt/toolchain
+            tar -xJf toolchain.tar.xz -C /opt/toolchain
+            
+            # 将工具链路径添加到环境变量
+            echo "/opt/toolchain/toolchain/bin" >> $GITHUB_PATH
+
+      # 2. 安装编译依赖 (以防万一)
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc bison flex libssl-dev
+
+      # 3. 下载 rtl8189ES 驱动源码
+      - name: Clone Driver Source
+        run: |
+          git clone https://github.com/jwrdegoede/rtl8189ES_linux.git
+          cd rtl8189ES_linux
+
+      # 4. 关键步骤：编译驱动
+      # 注意：这里需要你的 Q5 系统对应的内核头文件 (KSRC)。
+      # 如果你之前通过 ophub 的 action 编译过内核，请将生成的 header-*.tar.gz 解压到当前工作区，并修改 KSRC 路径。
+      # 这里假设你已经将内核头文件放置在了 kernel-headers 目录下。
+      - name: Build Driver
+        run: |
+          cd rtl8189ES_linux
+          
+          # 设置交叉编译环境变量 (参考 ophub 官方文档) 
+          export ARCH="arm64"
+          export CROSS_COMPILE="aarch64-none-linux-gnu-"
+          
+          # ⚠️ 重要提示：
+          # KSRC 必须指向你 Q5 系统所用内核的头文件目录。
+          # 由于这是云端环境，你无法直接使用 $(uname -r)。
+          # 你需要先获取 6.18.y 内核的 header 包，解压后将其路径填入下方。
+          # 例如：export KSRC=${{ github.workspace }}/kernel-headers
+
+          kernel_version="6.18.y"
+          kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/6.18.66.tar.gz"
+          wget -q "$kernal_URL" -O kernel-headers.tar.gz
+          tar -xzf kernel-headers.tar.gz
+          HEADER_DIR=$(find . -maxdepth 1 -type d -name "6.18*" | head -n 1)
+          export KSRC=$(realpath "$HEADER_DIR")
+          echo "KSRC=$KSRC"
+          
+          # 开始编译
+          make -j$(nproc)
+        
+      - name: 发布到 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: P201_Q5_8189es-driver-6.18.y
+          allowUpdates: true
+          replacesArtifacts: true
+          artifactErrorsFailBuild: true
+          files: |
+            rtl8189ES_linux/8189es.ko
+          body: |
+            ====================🧊固件信息🧊=======================
+            ➦ 📒 固件名称：江苏Q5 8189es WIFI驱动
+            ➦ 💻 固件平台：Armbian amlogic GXBB(s905m)     
