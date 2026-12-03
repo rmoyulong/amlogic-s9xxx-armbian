@@ -66,13 +66,20 @@ jobs:
           # 你需要先获取 6.18.y 内核的 header 包，解压后将其路径填入下方。
           # 例如：export KSRC=${{ github.workspace }}/kernel-headers
 
-          kernel_version="6.18.y"
-          kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/6.18.66.tar.gz"
-          wget -q "$kernal_URL" -O kernel-headers.tar.gz
-          tar -xzf kernel-headers.tar.gz
-          HEADER_DIR=$(find . -maxdepth 1 -type d -name "6.18*" | head -n 1)
-          export KSRC=$(realpath "$HEADER_DIR")
-          echo "KSRC=$KSRC"
+          kernel_version="6.18.66"
+          kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${kernel_version}.tar.gz"
+          wget -q "$kernal_URL" -O ${kernel_version}.tar.gz
+          tar -xzf ${kernel_version}.tar.gz
+          
+          # 此时目录里会有 header-${kernel_version}-ophub.tar.gz，解压它
+          tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz -C header-${kernel_version}-ophub
+          ls 
+
+          # 假设解压后得到 header-${kernel_version}-ophub 目录
+          export KSRC=$(realpath header-${kernel_version}-ophub)
+
+          # 验证 KSRC 里是否有 Makefile
+          ls "$KSRC/Makefile"
           
           # 开始编译
           make -j$(nproc)
