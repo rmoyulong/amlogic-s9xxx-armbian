@@ -1,17 +1,16 @@
 name: 构建江苏Q5 RTL8189ES 6.18.66 驱动
 
-# 【必须添加这部分】
 on:
-  workflow_dispatch:  # 允许在 GitHub 页面手动触发
+  workflow_dispatch:
   push:
     branches: [ master, main ]
     paths:
       - '.github/workflows/build-jiangsu-q5-8189es.yml'
+
 env:
   KERNEL_VERSION: 6.18.66
   DRIVER_REPO: https://github.com/CGarces/rtl8189ES_linux.git
 
-# 【关键修复1】在 Job 级别声明权限，而不是在 Step 里
 permissions:
   contents: write
 
@@ -37,97 +36,65 @@ jobs:
             wget \
             git
 
-      - name: Download Kernel Headers (.deb)
+      - name: Download and Extract Kernel Headers
         run: |
           echo "Downloading kernel headers for ${{ env.KERNEL_VERSION }}"
           
           mkdir -p header-${{ env.KERNEL_VERSION }}-ophub
-          kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${{ env.KERNEL_VERSION }}.tar.gz"
-          wget -q "$kernal_URL" -O ${{ env.KERNEL_VERSION }}.tar.gz
+          KERNEL_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${{ env.KERNEL_VERSION }}.tar.gz"
+          
+          wget -q "$KERNEL_URL" -O ${{ env.KERNEL_VERSION }}.tar.gz
           tar -xzf ${{ env.KERNEL_VERSION }}.tar.gz
 
-          # 解压 header 包到当前目录，得到 header-6.18.66-ophub 目录
+          # 从解压后的内核包里提取独立头文件包
           tar -xzf ${{ env.KERNEL_VERSION }}/header-${{ env.KERNEL_VERSION }}-ophub.tar.gz -C header-${{ env.KERNEL_VERSION }}-ophub
           
-          # 查找提取后的头文件目录路径
-          export KSRC_DIR=header-${{ env.KERNEL_VERSION }}-ophub
-          
-          if [ -z "$KSRC_DIR" ]; then
-            echo "Error: Could not find linux-headers directory in extracted deb."
-            ls -R kernel-headers
-            exit 1
-          fi
-          
+          export KSRC_DIR=$(pwd)/header-${{ env.KERNEL_VERSION }}-ophub
           echo "Kernel headers found at: $KSRC_DIR"
           echo "KSRC=$KSRC_DIR" >> $GITHUB_ENV
           
-          # 验证 Makefile
+          # 核心校验：必须存在内核构建所需的 Makefile
           if [ ! -f "$KSRC_DIR/Makefile" ]; then
             echo "Error: Makefile not found in $KSRC_DIR"
+            ls -R $KSRC_DIR | head -30
             exit 1
           fi
 
-      - name: Build Driver Module
-        run: |
-          cd driver-src
-          
-          export ARCH=arm64
-          export CROSS_COMPILE=aarch64-linux-gnu-
-          # 使用上一步设置的环境变量
-          export KSRC="$KSRC"
-          
-          echo "Building with KSRC: $KSRC"
-          
-          make -j$(nproc) \
-            ARCH=arm64 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CONFIG_RTL8189ES=m \
-            -C "$KSRC" \
-            M="$PWD" \
-            modules
-            
-          # ... 后续步骤不变
-
-
+      # 【关键修复1】先克隆驱动源码，再打补丁，最后才构建，顺序完全正确
       - name: Clone Driver Source
         run: |
           git clone ${{ env.DRIVER_REPO }} driver-src
           cd driver-src
-          echo "Current commit:"
+          echo "Current driver commit:"
           git log --oneline -1
 
       - name: Apply Kernel 6.18 Compatibility Patch
         run: |
           cd driver-src
           if [ -f "../020-kernel-6.18-compat.patch" ]; then
-            echo "Applying patch 020-kernel-6.18-compat.patch..."
-            # --fuzz=3 提高补丁匹配容错率
+            echo "Applying 020-kernel-6.18-compat.patch..."
             patch -p1 --fuzz=3 < ../020-kernel-6.18-compat.patch
             echo "Patch applied successfully."
             
-            # 验证关键函数签名是否已更新
-            echo "Checking cfg80211_rtw_add_key signature..."
+            # 校验补丁是否生效
+            echo "Checking cfg80211_rtw_add_key signature after patch:"
             grep -A 2 "cfg80211_rtw_add_key" os_dep/linux/ioctl_cfg80211.c | head -5
           else
-            echo "Warning: Patch file not found in root directory!"
+            echo "Error: Patch file not found in repo root!"
             exit 1
           fi
 
+      # 【关键修复2】只保留一次构建步骤，此时 driver-src 已存在、补丁已打、内核头文件已就绪
       - name: Build Driver Module
         run: |
           cd driver-src
           
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
+          export KSRC="$KSRC"
           
-          if [ ! -f "$KSRC/Makefile" ]; then
-            echo "Error: Makefile not found in $KSRC"
-            ls -R $KSRC | head -20
-            exit 1
-          fi
-
-          echo "Starting compilation..."
-          # 关键：传入 CONFIG_RTL8189ES=m
+          echo "Starting compilation with KSRC: $KSRC"
+          
           make -j$(nproc) \
             ARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
@@ -136,7 +103,7 @@ jobs:
             M="$PWD" \
             modules
 
-          echo "Build completed. Searching for .ko files..."
+          echo "Build finished, searching for .ko files..."
           find . -name "*.ko" -ls
 
       - name: Upload Artifact
@@ -151,7 +118,6 @@ jobs:
           cd driver-src
           if [ -f "8189es.ko" ]; then
             echo "=== Module Info ==="
-            modinfo 8189es.ko || echo "modinfo not available in runner, but file exists."
             file 8189es.ko
           elif [ -f "rtl8189es.ko" ]; then
              mv rtl8189es.ko 8189es.ko
@@ -162,21 +128,18 @@ jobs:
             exit 1
           fi
 
-      # 【关键修复2】Release 步骤不再包含 permissions，因为已在 Job 级别声明
       - name: Release to GitHub
         uses: softprops/action-gh-release@v2
         if: github.event_name == 'workflow_dispatch'
         with:
-          # 【关键修复3】Tag 名称不能有空格和中文，改为纯英文
           tag_name: v6.18.66-rtl8189es-q5
           name: RTL8189ES Driver for Q5 (Kernel 6.18.66)
           files: driver-src/*.ko
           body: |
             ## RTL8189ES WiFi Driver for Amlogic S9xxx
-            
-            - &zwnj;**Kernel Version**&zwnj;: 6.18.66-ophub (stable)
-            - &zwnj;**Platform**&zwnj;: Amlogic Q5 / Q7
-            - &zwnj;**Architecture**&zwnj;: ARM64 (aarch64)
+            - Kernel Version: 6.18.66-ophub (stable)
+            - Platform: Amlogic Q5 / Q7
+            - Architecture: ARM64 (aarch64)
             
             ### 安装方法
             在盒子上执行以下命令：
