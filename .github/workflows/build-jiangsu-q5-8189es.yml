@@ -93,36 +93,28 @@ jobs:
           export KSRC=${{ env.KSRC }}
 
           echo "Starting compilation with KSRC: $KSRC"
-          
-          # 1. 清理旧文件
-          make clean ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -C "$KSRC" M="$PWD" || true
-          
-          # 2. 编译模块 (增加 V=1 以显示详细输出，便于调试)
-          # 注意：有些驱动 Makefile 需要指定 CONFIG_RTL8189ES=m
-          make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- V=1 -C "$KSRC" M="$PWD" modules
-          
-          # 3. 【关键调试】查找所有生成的 .ko 文件
+
+          # 【关键修改】显式传入 CONFIG_RTL8189ES=m，否则 modules.order 为空、不生成 .ko
+          make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            CONFIG_RTL8189ES=m \
+            -C "$KSRC" M="$PWD" modules
+
           echo "=== Searching for generated .ko files ==="
           find . -name "*.ko" -ls
-          
-          # 4. 检查是否存在 8189es.ko 或 rtl8189es.ko
+
           if [ -f "8189es.ko" ]; then
-            echo "Found 8189es.ko"
             mv 8189es.ko ../8189es.ko
           elif [ -f "rtl8189es.ko" ]; then
-            echo "Found rtl8189es.ko, renaming to 8189es.ko"
             mv rtl8189es.ko ../8189es.ko
           else
             echo "Error: No .ko file found!"
-            # 列出目录内容以便调试
-            ls -lh
             exit 1
           fi
 
-          # 5. 验证最终文件
           cd ..
           ls -lh 8189es.ko
           file 8189es.ko
+
 
       # 【步骤 6】上传产物
       - name: Upload Artifact
