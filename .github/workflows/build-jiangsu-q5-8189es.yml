@@ -4,6 +4,10 @@ env:
   KERNEL_VERSION: 6.18.66
   DRIVER_REPO: https://github.com/CGarces/rtl8189ES_linux.git
 
+# 【关键修复1】在 Job 级别声明权限，而不是在 Step 里
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -29,12 +33,14 @@ jobs:
       - name: Download Kernel Headers
         run: |
           echo "Downloading kernel headers for ${{ env.KERNEL_VERSION }}"
+          # 请确保这个链接是有效的，如果失效请替换为正确的 Ophub/Armbian 头文件地址
           HEADER_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/header-${{ env.KERNEL_VERSION }}-ophub.tar.gz"
           
           wget -q "$HEADER_URL" -O kernel-headers.tar.gz
           mkdir -p kernel-headers
           tar -xzf kernel-headers.tar.gz -C kernel-headers
           
+          # 验证解压结构
           ls -R kernel-headers | head -20
 
       - name: Clone Driver Source
@@ -49,9 +55,11 @@ jobs:
           cd driver-src
           if [ -f "../020-kernel-6.18-compat.patch" ]; then
             echo "Applying patch 020-kernel-6.18-compat.patch..."
+            # --fuzz=3 提高补丁匹配容错率
             patch -p1 --fuzz=3 < ../020-kernel-6.18-compat.patch
             echo "Patch applied successfully."
             
+            # 验证关键函数签名是否已更新
             echo "Checking cfg80211_rtw_add_key signature..."
             grep -A 2 "cfg80211_rtw_add_key" os_dep/linux/ioctl_cfg80211.c | head -5
           else
@@ -74,6 +82,7 @@ jobs:
           fi
 
           echo "Starting compilation..."
+          # 关键：传入 CONFIG_RTL8189ES=m
           make -j$(nproc) \
             ARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
@@ -108,22 +117,24 @@ jobs:
             exit 1
           fi
 
+      # 【关键修复2】Release 步骤不再包含 permissions，因为已在 Job 级别声明
       - name: Release to GitHub
         uses: softprops/action-gh-release@v2
         if: github.event_name == 'workflow_dispatch'
-        permissions:
-          contents: write
         with:
-          tag_name: v6.18.66-rtl8189es
-          name: RTL8189ES 6.18.66 Driver for Q5
+          # 【关键修复3】Tag 名称不能有空格和中文，改为纯英文
+          tag_name: v6.18.66-rtl8189es-q5
+          name: RTL8189ES Driver for Q5 (Kernel 6.18.66)
           files: driver-src/*.ko
           body: |
             ## RTL8189ES WiFi Driver for Amlogic S9xxx
-            - Kernel Version: 6.18.66-ophub (stable)
-            - Platform: Amlogic Q5 / Q7
-            - Architecture: ARM64 (aarch64)
             
-            ### 安装命令（在盒子上执行）
+            - &zwnj;**Kernel Version**&zwnj;: 6.18.66-ophub (stable)
+            - &zwnj;**Platform**&zwnj;: Amlogic Q5 / Q7
+            - &zwnj;**Architecture**&zwnj;: ARM64 (aarch64)
+            
+            ### 安装方法
+            在盒子上执行以下命令：
             ```bash
             sudo cp 8189es.ko /lib/modules/$(uname -r)/kernel/drivers/net/wireless/
             sudo depmod -a
