@@ -34,7 +34,7 @@ jobs:
           REPO_BRANCH="master"
           REPO_URL="https://github.com/jwrdegoede/rtl8189ES_linux"
           
-          git clone -q --single-branch --depth=1 --branch=${REPO_BRANCH} ${REPO_URL}
+          git clone -q --single-branch --depth=1 --branch=${REPO_BRANCH} ${REPO_URL} rtl8189ES_linux
 		  
           # 可选：如果需要特定分支，可以在此 checkout，默认是 master
 
