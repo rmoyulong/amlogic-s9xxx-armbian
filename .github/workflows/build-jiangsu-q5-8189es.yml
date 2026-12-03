@@ -1,4 +1,4 @@
-name: 构建江苏Q5 rtl8189es 驱动 - 内核6.18.y (QEMU Mode)
+name: 构建江苏Q5 rtl8189es 驱动 - 内核6.18.y (QEMU Fixed)
 
 on:
   workflow_dispatch:
@@ -15,24 +15,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 【关键步骤 1】设置 QEMU 以支持 ARM64 二进制执行
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64
-
-      # 2. 安装交叉编译工具链
-      - name: Install Cross Toolchain
+      # 【步骤 1】设置 QEMU 和 ARM64 运行库 (必须最先执行)
+      - name: Set up QEMU and ARM64 Libraries
         run: |
           sudo apt-get update
+          sudo apt-get install -y qemu-user-static binfmt-support
+          sudo update-binfmts --enable qemu-aarch64
+          
+          # 添加 ARM64 架构支持并安装基础库
+          sudo dpkg --add-architecture arm64
+          sudo apt-get update
+          sudo apt-get install -y libc6:arm64 libstdc++6:arm64
+          
+          echo "QEMU setup complete."
+          qemu-aarch64 --version
+
+      # 【步骤 2】安装交叉编译工具链
+      - name: Install Cross Toolchain
+        run: |
           sudo apt-get install -y gcc-aarch64-linux-gnu build-essential bc bison flex libssl-dev wget tar
 
-      # 3. 下载驱动源码
+      # 【步骤 3】下载驱动源码
       - name: Clone Driver Source
         run: |
           git clone https://github.com/jwrdegoede/rtl8189ES_linux.git
 
-      # 4. 下载内核头文件并准备
+      # 【步骤 4】下载内核头文件并准备配置
       - name: Prepare Kernel Headers
         run: |
           set -e
@@ -40,55 +48,70 @@ jobs:
           mkdir -p header-${kernel_version}-ophub
           
           kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${kernel_version}.tar.gz"
+          echo "Downloading kernel package..."
           wget -q "$kernal_URL" -O ${kernel_version}.tar.gz
           tar -xzf ${kernel_version}.tar.gz
           
           # 解压头文件
           tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz -C header-${kernel_version}-ophub
 
-          export KSRC=$(pwd)/header-${kernel_version}-ophub
+          # 将 KSRC 路径写入 GITHUB_ENV，以便后续步骤使用
+          echo "KSRC=$(pwd)/header-${kernel_version}-ophub" >> $GITHUB_ENV
           
           # 复制配置文件
-          cp config-${kernel_version} $KSRC/.config
-          echo "Config copied."
+          if [ -f "config-${kernel_version}" ]; then
+            cp config-${kernel_version} header-${kernel_version}-ophub/.config
+            echo "Config copied."
+          else
+            echo "Error: config-${kernel_version} not found!"
+            exit 1
+          fi
           
-          # 创建必要的空文件以绕过检查
-          mkdir -p $KSRC/include/generated
-          mkdir -p $KSRC/include/config
-          touch $KSRC/include/generated/autoconf.h
-          touch $KSRC/include/config/auto.conf
+          # 创建必要的空文件以绕过部分检查
+          mkdir -p header-${kernel_version}-ophub/include/generated
+          mkdir -p header-${kernel_version}-ophub/include/config
+          touch header-${kernel_version}-ophub/include/generated/autoconf.h
+          touch header-${kernel_version}-ophub/include/config/auto.conf
           
-          # 【关键】验证 modpost 是否可执行（现在通过 QEMU 应该可以了）
-          file $KSRC/scripts/mod/modpost
-          # 尝试运行一下看看是否还报错
-          $KSRC/scripts/mod/modpost --version || true
+          # 验证 modpost 是否可通过 QEMU 运行
+          echo "Verifying modpost execution via QEMU..."
+          file header-${kernel_version}-ophub/scripts/mod/modpost
+          header-${kernel_version}-ophub/scripts/mod/modpost --version || true
 
-      # 5. 编译驱动
+      # 【步骤 5】编译驱动模块
       - name: Build Driver Module
         run: |
           set -e
           cd rtl8189ES_linux
 
+          # 使用从上一步骤传递过来的 KSRC 变量
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
-          export KSRC=$(pwd)/../header-6.18.66-ophub
+          export KSRC=${{ env.KSRC }}
 
-          # 注意：由于启用了 QEMU，这里的 HOSTCC 仍然应该是 x86_64 的 gcc，
-          # 但那些预编译的 ARM64 工具（如 modpost）现在可以通过 QEMU 运行了。
-          # 我们不需要指定 HOSTCC 为 aarch64，因为 modpost 是预编译好的 ARM64 二进制。
+          echo "Starting compilation with KSRC: $KSRC"
           
-          echo "Starting compilation with QEMU support..."
+          # 编译模块
+          # QEMU 会自动拦截并模拟执行 ARM64 的 modpost
           make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -C "$KSRC" M="$PWD" modules
           
+          echo "=== Build Result ==="
           ls -lh 8189es.ko
           file 8189es.ko
 
-      # 6. 发布到 Release 
+      # 【步骤 6】上传产物
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtl8189es-driver-6.18.66
+          path: rtl8189ES_linux/8189es.ko
+
+      # 【步骤 7】发布到 Release (可选)
       - name: Release to GitHub
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         with:
-          tag_name: v6.18.66-rtl8189es
+          tag_name: v6.18.66-rtl8189es-${{ github.run_number }}
           files: rtl8189ES_linux/8189es.ko
           body: |
             ## RTL8189ES WiFi Driver for Amlogic S9xxx
@@ -96,10 +119,3 @@ jobs:
             - &zwnj;**Kernel Version**&zwnj;: 6.18.66-ophub (stable)
             - &zwnj;**Platform**&zwnj;: Amlogic (Q5/Q7/etc.)
             - &zwnj;**Architecture**&zwnj;: ARM64 (aarch64)
-            
-            ### Installation on Device:
-            ```bash
-            sudo cp 8189es.ko /lib/modules/$(uname -r)/kernel/drivers/net/wireless/
-            sudo depmod -a
-            sudo modprobe 8189es
-            ```
