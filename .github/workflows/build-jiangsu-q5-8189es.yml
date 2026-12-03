@@ -89,4 +89,4 @@ jobs:
           body: |
             ====================🧊固件信息🧊=======================
             ➦ 📒 固件名称：江苏Q5 8189es WIFI驱动
-            ➦ 💻 固件平台：Armbian amlogic s905m          
+            ➦ 💻 固件平台：Armbian amlogic GXBB(s905m)     
