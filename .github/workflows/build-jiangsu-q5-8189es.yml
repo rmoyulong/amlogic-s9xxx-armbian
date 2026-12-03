@@ -34,7 +34,7 @@ jobs:
             gcc-aarch64-linux-gnu \
             patch \
             wget \
-            git
+            git dos2unix
 
       - name: Download and Extract Kernel Headers
         run: |
@@ -71,6 +71,7 @@ jobs:
       - name: Apply Kernel 6.18 Compatibility Patch
         run: |
           cd driver-src
+          dos2unix ../020-kernel-6.18-compat.patch
           if [ -f "../020-kernel-6.18-compat.patch" ]; then
             echo "Applying 020-kernel-6.18-compat.patch..."
             patch -p1 --fuzz=3 < ../020-kernel-6.18-compat.patch
