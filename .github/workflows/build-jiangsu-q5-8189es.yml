@@ -1,4 +1,4 @@
-name: Build rtl8189es Driver for Kernel 6.18.y
+name: 构建江苏Q5 rtl8189es 驱动 - 内核6.18.y
 
 on:
   workflow_dispatch: # 允许在 GitHub 页面上手动触发
