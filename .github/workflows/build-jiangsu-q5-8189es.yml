@@ -75,47 +75,33 @@ jobs:
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
           export KSRC=$(pwd)/../header-6.18.66-ophub
-          
-          # 【关键步骤 1】显式指定 Host 编译器为 x86_64
-          export HOSTCC=gcc
-          export HOSTCXX=g++
-          export HOSTLD=ld
-          export HOSTAR=ar
-          export CC=aarch64-linux-gnu-gcc
-          export LD=aarch64-linux-gnu-ld
 
-          echo "KSRC: $KSRC"
-          
-          # 【关键步骤 2】彻底清理残留的 ARM64 对象文件
-          # 只清理 scripts 和 include/generated 目录下的 .o 和依赖文件，避免影响头文件
-          echo "Cleaning stale object files..."
-          find $KSRC/scripts -name "*.o" -delete
-          find $KSRC/scripts -name "*.cmd" -delete
-          find $KSRC/include/generated -name "*.h" -delete
-          find $KSRC/include/config -type f -delete
-          
-          # 删除可能存在的错误架构的可执行文件
-          rm -f $KSRC/scripts/kconfig/conf
-          rm -f $KSRC/scripts/basic/fixdep
-          rm -f $KSRC/scripts/recordmcount
-          rm -f $KSRC/scripts/sortextable
-          rm -f $KSRC/scripts/extract-cert
+          # 1. 验证 .config 是否存在
+          if [ ! -f "$KSRC/.config" ]; then
+            echo "Error: .config not found in KSRC!"
+            exit 1
+          fi
+          echo "Config file found."
 
-          # 【关键步骤 3】重新生成配置和 Host 工具
-          # olddefconfig 会触发 scripts/kconfig/conf 的重新编译（使用 HOSTCC=gcc，即 x86_64）
-          echo "Regenerating config and host tools..."
-          make -C "$KSRC" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCC=gcc olddefconfig
-
-          # 【关键步骤 4】编译驱动模块
-          echo "Compiling RTL8189ES module..."
+          # 2. 【关键技巧】手动创建空的 autoconf.h 和 auto.conf
+          # 因为 header 包里没有 Kconfig，我们无法生成它们，但编译模块时可能需要它们存在
+          mkdir -p $KSRC/include/generated
+          mkdir -p $KSRC/include/config
+          
+          # 创建一个空的 autoconf.h，防止编译脚本检查失败
+          touch $KSRC/include/generated/autoconf.h
+          # 创建一个空的 auto.conf
+          touch $KSRC/include/config/auto.conf
+          
+          # 3. 直接编译模块
+          # 注意：这里不再调用 make scripts 或 make olddefconfig
+          echo "Compiling module directly..."
           make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -C "$KSRC" M="$PWD" modules
           
-          # 检查输出
+          # 4. 检查输出
           echo "=== Build Result ==="
           ls -lh 8189es.ko
           file 8189es.ko
-
-
 
       # 5. 上传产物
       - name: Upload Artifact
