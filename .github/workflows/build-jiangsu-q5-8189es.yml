@@ -44,8 +44,10 @@ jobs:
         run: |
           git clone https://github.com/jwrdegoede/rtl8189ES_linux.git
           cd rtl8189ES_linux
-          # 直接用最新 master，已适配到 Linux 7.2，无需 checkout 旧 commit
-          git log --oneline -1
+          # 打印实际使用的 commit，确认不是旧版本
+          git log --oneline -3
+          echo "=== 检查关键函数签名是否为新版 ==="
+          sed -n '10090,10095p' os_dep/linux/ioctl_cfg80211.c
 
       # 【步骤 4】下载内核头文件并准备配置
       - name: Prepare Kernel Headers
