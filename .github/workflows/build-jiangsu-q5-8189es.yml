@@ -31,7 +31,7 @@ jobs:
         run: |
           git clone https://github.com/jwrdegoede/rtl8189ES_linux.git
           cd rtl8189ES_linux
-         
+          
       # 4. 关键步骤：编译驱动
       # 注意：这里需要你的 Q5 系统对应的内核头文件 (KSRC)。
       # 如果你之前通过 ophub 的 action 编译过内核，请将生成的 header-*.tar.gz 解压到当前工作区，并修改 KSRC 路径。
@@ -50,16 +50,15 @@ jobs:
           ${CROSS_COMPILE}gcc --version
 
           kernel_version="6.18.66"
+          mkdir -p header-${kernel_version}-ophub
           kernal_URL="https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/kernel_stable/${kernel_version}.tar.gz"
           wget -q "$kernal_URL" -O ${kernel_version}.tar.gz
           tar -xzf ${kernel_version}.tar.gz
 
           # 解压 header 包到当前目录，得到 header-6.18.66-ophub 目录
-          tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz
+          tar -xzf ${kernel_version}/header-${kernel_version}-ophub.tar.gz -C header-${kernel_version}-ophub
 
-          # 动态找到解压出的 header 目录
-          HEADER_DIR=$(find . -maxdepth 1 -type d -name "header-${kernel_version}-ophub" | head -n 1)
-          export KSRC=$(realpath "$HEADER_DIR")
+          export KSRC=header-${kernel_version}-ophub
           echo "KSRC=$KSRC"
           ls "$KSRC/Makefile"
 
