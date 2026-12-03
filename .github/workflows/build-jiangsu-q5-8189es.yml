@@ -1,4 +1,4 @@
-name: 构建江苏Q5 RTL8189ES 6.18.66 驱动
+﻿name: 构建江苏Q5 RTL8189ES 6.18.66 驱动
 
 env:
   KERNEL_VERSION: 6.18.66
