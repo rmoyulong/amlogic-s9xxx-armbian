@@ -104,3 +104,11 @@ jobs:
           tag_name: 8189es-${{ env.KVER }}-${{ github.run_number }}
           name: 8189es for kernel ${{ env.KVER }}
           files: driver-src/8189es.ko
+          body: |
+            ====================🧊固件信息🧊=======================
+            ➦ 📒 固件名称：江苏Q5 8189es WIFI 驱动 6.18.66-ophub (stable)
+            ➦ 💻 固件平台：Amlogic S905M/S905L ARM64 (aarch64)  
+            # 在 Q5 上执行
+            sudo cp 8189es.ko /lib/modules/$(uname -r)/kernel/drivers/net/wireless/
+            sudo depmod -a
+            sudo modprobe 8189es
