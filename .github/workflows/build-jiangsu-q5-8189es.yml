@@ -101,7 +101,7 @@ jobs:
       - name: 发布 Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: 8189es-${{ env.KVER }}-${{ github.run_number }}
+          tag_name: 8189es-${{ env.KVER }}-latest
           name: 8189es for kernel ${{ env.KVER }}
           files: driver-src/8189es.ko
           body: |
