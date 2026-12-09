@@ -1,0 +1,112 @@
+name: Build 8189fs for RTL8189FTV (Amlogic S905L / 数码视讯Q7, kernel 6.18)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build-rtl8189ftv-8189fs.yml'
+      - 'kernel-rtl8189fs-6.18-compat.patch'
+
+permissions:
+  contents: write
+
+env:
+  KVER: 6.18.67
+  KREL: kernel_stable
+  DRIVER_REPO: https://github.com/Benetti-Engineering/rtl8189ES_linux.git
+  # rtl8189fs 分支的 HEAD（该分支才带 RTL8188F/8189FS/FTV 芯片源码）
+  DRIVER_SHA: d685a6f7200dac6ddf2a4b1b96b848b92f34f9dd
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 检出仓库（取仓库根目录的补丁文件）
+        uses: actions/checkout@v4
+
+      - name: 安装 aarch64 交叉编译工具链
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            make bc bison flex libssl-dev ca-certificates curl
+
+      - name: 下载并解压内核头文件
+        run: |
+          set -e
+          mkdir -p $GITHUB_WORKSPACE/header-${KVER}-ophub
+          curl -fL -o /tmp/k.tar.gz \
+            "https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/${KREL}/${KVER}.tar.gz"
+          tar -xzf /tmp/k.tar.gz -C /tmp
+          tar -xzf "/tmp/${KVER}/header-${KVER}-ophub.tar.gz" -C "$GITHUB_WORKSPACE/header-${KVER}-ophub"
+          test -f "$GITHUB_WORKSPACE/header-${KVER}-ophub/Makefile"
+          echo "KSRC=$GITHUB_WORKSPACE/header-${KVER}-ophub" >> "$GITHUB_ENV"
+
+      - name: 用本机 gcc 重建内核主机工具（避开 aarch64 预编译工具与 QEMU）
+        run: |
+          set -e
+          cd "$KSRC"
+          find scripts -type f \( -name '*.o' -o -name '.*.cmd' -o -name '*.d' \) -delete
+          find scripts -type f -perm -u+x | while read -r f; do
+            if head -c4 "$f" | grep -q ELF; then rm -f "$f"; fi
+          done
+          gcc -O2 -I scripts/include -o scripts/basic/fixdep scripts/basic/fixdep.c
+          ( cd scripts/mod && gcc -O2 -I ../include -I . -o modpost \
+              modpost.c file2alias.c sumversion.c symsearch.c )
+          test -x scripts/basic/fixdep
+          test -x scripts/mod/modpost
+
+      - name: 适配本机 GCC（关闭 GCC15 专属的 -fmin-function-alignment）
+        run: |
+          set -e
+          sed -i \
+            's/^CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT=y/# CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT is not set/' \
+            "$KSRC/include/config/auto.conf"
+          grep -n "MIN_FUNCTION_ALIGNMENT" "$KSRC/include/config/auto.conf"
+
+      - name: 拉取 RTL8189FTV 驱动源码（rtl8189fs 分支）并打补丁
+        run: |
+          set -e
+          git clone "$DRIVER_REPO" driver-src
+          cd driver-src
+          git checkout "$DRIVER_SHA"
+          echo "--- 先试打，确认补丁能干净应用 ---"
+          patch -p1 --dry-run < "$GITHUB_WORKSPACE/kernel-rtl8189fs-6.18-compat.patch"
+          echo "--- 正式打补丁 ---"
+          patch -p1 < "$GITHUB_WORKSPACE/kernel-rtl8189fs-6.18-compat.patch"
+
+      - name: 编译 8189fs.ko（RTL8189FTV）
+        run: |
+          set -e
+          cd driver-src
+          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            CONFIG_RTL8189FS=m -C "$KSRC" M="$PWD" modules
+          test -f 8189fs.ko
+          aarch64-linux-gnu-readelf -h 8189fs.ko | grep -E 'Class|Machine'
+          strings 8189fs.ko | grep vermagic
+          strings 8189fs.ko | grep -i 'sdio:c\*v024CdF179' && echo "SDIO ID 0xF179 已匹配 (RTL8189FTV)"
+          ls -l 8189fs.ko
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: 8189fs-ko-${{ env.KVER }}
+          path: driver-src/8189fs.ko
+          if-no-files-found: error
+
+      - name: 发布 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: 8189fs-${{ env.KVER }}-latest
+          name: 8189fs (RTL8189FTV) for kernel ${{ env.KVER }}
+          files: driver-src/8189fs.ko
+          body: |
+            ====================🧊固件信息🧊=======================
+            ➦ 📒 固件名称：北京Q7 8189fs WIFI 驱动 ${{ env.KVER }}-ophub (stable)
+            ➦ 💻 固件平台：Amlogic S905M/S905L ARM64 (aarch64)  
+            # 在 北京Q7 上执行
+            sudo cp 8189fs.ko /lib/modules/$(uname -r)/kernel/drivers/net/wireless/
+            sudo depmod -a
+            sudo modprobe 8189fs          

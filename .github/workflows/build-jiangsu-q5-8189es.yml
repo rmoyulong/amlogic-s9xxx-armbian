@@ -1,0 +1,114 @@
+name: Build 8189es (Amlogic S9xxx / 江苏Q5, kernel 6.18)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build-jiangsu-q5-8189es.yml'
+      - 'kernel-8189es-6.18-compat.patch'
+
+permissions:
+  contents: write
+
+env:
+  KVER: 6.18.67
+  KREL: kernel_stable
+  DRIVER_REPO: https://github.com/Benetti-Engineering/rtl8189ES_linux.git
+  DRIVER_SHA: 81e7b8939cf2b4ba0a80da6786055ba0dc740362
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 检出仓库（取仓库根目录的补丁文件）
+        uses: actions/checkout@v4
+
+      - name: 安装 aarch64 交叉编译工具链
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            make bc bison flex libssl-dev ca-certificates curl
+
+      - name: 下载并解压内核头文件
+        run: |
+          set -e
+          mkdir -p $GITHUB_WORKSPACE/header-${KVER}-ophub
+          curl -fL -o /tmp/k.tar.gz \
+            "https://github.com/rmoyulong/amlogic-s9xxx-armbian/releases/download/${KREL}/${KVER}.tar.gz"
+          tar -xzf /tmp/k.tar.gz -C /tmp
+          tar -xzf "/tmp/${KVER}/header-${KVER}-ophub.tar.gz" -C "$GITHUB_WORKSPACE/header-${KVER}-ophub"
+          test -f "$GITHUB_WORKSPACE/header-${KVER}-ophub/Makefile"
+          echo "KSRC=$GITHUB_WORKSPACE/header-${KVER}-ophub" >> "$GITHUB_ENV"
+
+      - name: 用本机 gcc 重建内核主机工具（避开 aarch64 预编译工具与 QEMU）
+        run: |
+          set -e
+          cd "$KSRC"
+          find scripts -type f \( -name '*.o' -o -name '.*.cmd' -o -name '*.d' \) -delete
+          find scripts -type f -perm -u+x | while read -r f; do
+            if head -c4 "$f" | grep -q ELF; then rm -f "$f"; fi
+          done
+          gcc -O2 -I scripts/include -o scripts/basic/fixdep scripts/basic/fixdep.c
+          ( cd scripts/mod && gcc -O2 -I ../include -I . -o modpost \
+              modpost.c file2alias.c sumversion.c symsearch.c )
+          test -x scripts/basic/fixdep
+          test -x scripts/mod/modpost
+
+      # 【关键修复】本机 GCC(13) 不认识内核用 GCC15 探测出的 -fmin-function-alignment。
+      # 内核 Makefile 是无条件按 auto.conf 里的开关加这个选项的，这里把开关关掉，
+      # 让它回退到 GCC13 支持的 -falign-functions=(4)。
+      - name: 适配本机 GCC（关闭 GCC15 专属的 -fmin-function-alignment）
+        run: |
+          set -e
+          grep -q '^CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT=y' "$KSRC/include/config/auto.conf"
+          sed -i \
+            's/^CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT=y/# CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT is not set/' \
+            "$KSRC/include/config/auto.conf"
+          grep -n "MIN_FUNCTION_ALIGNMENT" "$KSRC/include/config/auto.conf"
+
+      - name: 拉取驱动源码并打补丁
+        run: |
+          set -e
+          git clone "$DRIVER_REPO" driver-src
+          cd driver-src
+          git checkout "$DRIVER_SHA"
+          echo "--- 先试打，确认补丁能干净应用 ---"
+          patch -p1 --dry-run < "$GITHUB_WORKSPACE/kernel-8189es-6.18-compat.patch"
+          echo "--- 正式打补丁 ---"
+          patch -p1 < "$GITHUB_WORKSPACE/kernel-8189es-6.18-compat.patch"
+
+      - name: 编译 8189es.ko
+        run: |
+          set -e
+          cd driver-src
+          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            CONFIG_RTL8189ES=m -C "$KSRC" M="$PWD" modules
+          test -f 8189es.ko
+          aarch64-linux-gnu-readelf -h 8189es.ko | grep -E 'Class|Machine'
+          strings 8189es.ko | grep vermagic
+          ls -l 8189es.ko
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: 8189es-ko-${{ env.KVER }}
+          path: driver-src/8189es.ko
+          if-no-files-found: error
+
+      - name: 发布 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: 8189es-${{ env.KVER }}-latest
+          name: 8189es for kernel ${{ env.KVER }}
+          files: driver-src/8189es.ko
+          body: |
+            ====================🧊固件信息🧊=======================
+            ➦ 📒 固件名称：江苏Q5 8189es WIFI 驱动 ${{ env.KVER }}-ophub (stable)
+            ➦ 💻 固件平台：Amlogic S905M/S905L ARM64 (aarch64)  
+            # 在 江苏Q5 上执行
+            sudo cp 8189es.ko /lib/modules/$(uname -r)/kernel/drivers/net/wireless/
+            sudo depmod -a
+            sudo modprobe 8189es
