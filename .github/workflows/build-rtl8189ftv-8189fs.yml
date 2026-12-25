@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 env:
-  KVER: 6.18.67
+  KVER: 6.18.71
   KREL: kernel_stable
   DRIVER_REPO: https://github.com/Benetti-Engineering/rtl8189ES_linux.git
   # rtl8189fs 分支的 HEAD（该分支才带 RTL8188F/8189FS/FTV 芯片源码）
